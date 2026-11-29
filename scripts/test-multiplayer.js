@@ -84,6 +84,28 @@ addTest("Host is the lowest id, so every client agrees", () => {
   ensure(room.snapshot().isHost, "host returns after the peer leaves");
 });
 
+addTest("The room creator keeps host status when a lower id joins", () => {
+  const room = core.createRoom({ selfId: "z-host", name: "Host", isHost: true, now: () => 0 });
+  room.join("ABCDE");
+  ensure(room.snapshot().isHost, "creator hosts");
+  room.handleMessage("a-peer", { t: "hello", name: "Peer", host: false });
+  const snap = room.snapshot();
+  ensure(snap.hostId === "z-host", "a joiner must not take the host role by id order");
+  ensure(snap.isHost, "creator stays host");
+  ensure(snap.settings.track === null, "host still owns the settings");
+});
+
+addTest("A welcome announces the host, and the role hands over on leave", () => {
+  const room = core.createRoom({ selfId: "b-guest", name: "Guest", now: () => 0 });
+  room.join("ABCDE");
+  ensure(room.snapshot().isHost, "a lone guest would otherwise look like host");
+  room.handleMessage("a-host", { t: "welcome", name: "Host", host: true });
+  ensure(room.snapshot().hostId === "a-host", "welcome sets the room host");
+  ensure(!room.snapshot().isHost, "the guest is not host");
+  room.handleMessage("a-host", { t: "bye" });
+  ensure(room.snapshot().isHost, "host falls back to the lowest remaining id");
+});
+
 addTest("Peer presence, state and timeouts", () => {
   let clock = 1000;
   const room = core.createRoom({

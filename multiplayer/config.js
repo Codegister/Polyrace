@@ -8,9 +8,19 @@
  * maxPlayers: room cap. 16 matches PolyTrack 0.6.0's multiplayer limit.
  */
 window.POLYTRACK_MP_CONFIG = {
-  ablyKey: "",
+  ablyKey: "", // optional: overrides the public relay when set
   maxPlayers: 16,
   enabled: true,
+
+  // ICE servers used to connect the WebRTC data channels that carry car
+  // updates. STUN alone covers most home networks; add a TURN server here if
+  // your players sit behind symmetric NATs.
+  iceServers: [{ urls: "stun:stun.l.google.com:19302" }],
+
+  // Public pub/sub used only to exchange WebRTC offers, answers and ICE
+  // candidates when no Ably key is set. Gameplay never goes through it. Set to
+  // "" to disable online play and keep signaling on same-browser tabs only.
+  signalingRelay: "https://ntfy.sh",
 
   // The reference menu labels car customisation "Garage". Set to false to keep
   // the original "Customize" wording.

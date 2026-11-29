@@ -3,7 +3,7 @@
  *
  * Loads after the game bundles. Responsibilities:
  *   1. read the local car's state out of the tapped simulation worker
- *   2. run a room (invite codes, presence, host) over a transport
+ *   2. run a room (invite codes, presence, host) over the peer link
  *   3. stream local state ~12 Hz and keep remote players' latest state
  *   4. render the menu entry, Join/Host dialogs and lobby in the game's own
  *      visual language (see ui.css), and expose PolyTrackNet.remoteCars()
@@ -24,16 +24,37 @@
 
   var config = window.POLYTRACK_MP_CONFIG || {};
   var STATE_INTERVAL_MS = 80;
-  var HELLO_INTERVAL_MS = 2000;
+  // The room core drops a peer after 7 s without a message. In a race the car
+  // state beat keeps everyone alive, but a lobby has no car state to send, so
+  // it needs its own heartbeat.
+  var LOBBY_HEARTBEAT_MS = 2000;
 
   // Simulation worker protocol.
   var MSG_CONTROL_CAR = 6;
   var MSG_UPDATE_RESULT = 10;
 
-  var transport = null;
+  // Signaling (SDP/ICE) is deliberately separate from the room channel. Once
+  // the data channel is open, presence, settings and the race start travel
+  // peer to peer, so a public signaling relay never sees gameplay traffic.
+  var signaling = null;
+  var signalingModule = window.PolyTrackSignaling || null;
   var localCarId = null;
   var localState = null;
-  var lastHelloAt = 0;
+  var localFullState = null;
+  var lastHeartbeatAt = 0;
+
+  // WebRTC data plane (protocol + peer link). A signaling transport exchanges
+  // SDP/ICE only; lobby presence, settings and gameplay all travel over the
+  // peer-to-peer data channels, exactly as in the official 0.6.3 build.
+  var link = null;
+  var linkModule = window.PolyTrackLink || null;
+  var protocol = window.PolyTrackProtocol || null;
+  var remoteStates = {};
+  var remoteInfo = {};
+  var carRenderer = window.PolyTrackRemoteCars
+    ? window.PolyTrackRemoteCars.createRenderer()
+    : null;
+  var renderLoop = null;
   var status = "idle";
   var statusDetail = "";
   var loop = null;
@@ -105,11 +126,18 @@
   }
 
   function readStored(key, fallback) {
+    // The player id must be unique per tab: two windows of one browser share
+    // localStorage, so a localStorage id makes both clients drop each other's
+    // messages as their own (and the roster cannot hold two equal ids).
+    // sessionStorage is per tab, survives a reload, and is exactly the scope
+    // the id needs. The display name stays in localStorage.
+    var store = null;
     try {
-      var value = window.localStorage.getItem(key);
+      store = key === "polytrack-mp-id" && window.sessionStorage ? window.sessionStorage : window.localStorage;
+      var value = store.getItem(key);
       if (value) return value;
       var made = fallback();
-      window.localStorage.setItem(key, made);
+      store.setItem(key, made);
       return made;
     } catch (err) {
       return fallback();
@@ -131,6 +159,40 @@
       /* private mode or corrupt profile: fall through to the default */
     }
     return "Anonymous";
+  }
+
+  /** 24-hex car colours from the active profile ("" = game default car). */
+  function currentCarColors() {
+    try {
+      var storage = window.localStorage;
+      var raw = storage.getItem(
+        "polytrack_v4_prod_user_" + activeProfileSlot(storage)
+      );
+      if (!raw) return "";
+      var parsed = JSON.parse(raw);
+      if (
+        parsed &&
+        typeof parsed.carColors === "string" &&
+        /^[0-9a-fA-F]{24}$/.test(parsed.carColors)
+      ) {
+        return parsed.carColors;
+      }
+    } catch (err) {
+      /* private mode or corrupt profile */
+    }
+    return "";
+  }
+
+  function helloMessage() {
+    return {
+      t: "hello",
+      name: selfName,
+      colors: currentCarColors(),
+      // Advertise ownership, not the derived snapshot flag: a fresh joiner is
+      // momentarily the lowest id and would otherwise claim the room (and
+      // overwrite the creator's settings) with its first hello.
+      host: room.ownsRoom(),
+    };
   }
 
   function summarize(state) {
@@ -171,7 +233,7 @@
   net.onWorkerMessage(function (data) {
     // Only a room consumes the local car state, and this fires for every
     // physics update, so skip both the checks and the allocation outside one.
-    if (!transport) return;
+    if (!signaling) return;
     if (!data || typeof data !== "object") return;
     if (data.messageType !== MSG_UPDATE_RESULT) return;
     var states = data.carStates;
@@ -190,47 +252,260 @@
       localCarId = states[0].id;
       mine = states[0];
     }
-    if (mine) localState = summarize(mine);
+    if (mine) {
+      localState = summarize(mine);
+      // The binary netcode needs the full car state (wheels, suspension,
+      // brake lights), not the rounded lobby summary.
+      localFullState = mine;
+    }
   });
 
   // ------------------------------------------------------------- connection
 
-  function pickTransport(code) {
+  /** No key needed: the relay carries signaling, tabs add a local shortcut. */
+  function directSignaling(code) {
+    var local = null;
+    try {
+      if (window.PolyTrackTransportLocal && window.PolyTrackTransportLocal.supports()) {
+        local = window.PolyTrackTransportLocal.createLocalTransport(code, selfId);
+      }
+    } catch (err) {
+      local = null;
+    }
+    if (!signalingModule) {
+      if (local) return Promise.resolve(local);
+      return Promise.reject(new Error("No multiplayer transport available"));
+    }
+    return signalingModule.createDirectSignaling({
+      code: code,
+      clientId: selfId,
+      baseUrl: config.signalingRelay,
+      relay: config.signalingRelay !== "",
+      local: local,
+    });
+  }
+
+  /** Ably is optional; the public relay is the zero-config default. */
+  function pickSignaling(code) {
     if (config.ablyKey && window.PolyTrackTransportAbly) {
       return window.PolyTrackTransportAbly.createAblyTransport(
         code,
         selfId,
         config.ablyKey
-      ).then(function (t) {
-        t.label = "online";
-        return t;
-      });
+      )
+        .then(function (t) {
+          return {
+            name: "ably",
+            label: "online (Ably)",
+            relayed: true,
+            send: t.send,
+            onMessage: t.onMessage,
+            close: t.close,
+          };
+        })
+        .catch(function () {
+          return directSignaling(code);
+        });
     }
-    if (window.PolyTrackTransportLocal && window.PolyTrackTransportLocal.supports()) {
-      return Promise.resolve(
-        window.PolyTrackTransportLocal.createLocalTransport(code, selfId)
-      );
-    }
-    return Promise.reject(new Error("No multiplayer transport available"));
+    return directSignaling(code);
   }
 
+  /** Signaling only: SDP and ICE. Room traffic uses the data channel. */
   function handlePayload(from, payload) {
-    if (!payload || typeof payload !== "object") return;
+    if (!link || !payload || typeof payload !== "object") return;
+    if (payload.t === "mp") link.handleSignal(from, payload);
+  }
+
+  // ------------------------------------------------------- peer room channel
+
+  function peerList() {
+    return link ? link.peerList() : [];
+  }
+
+  /** Sends a room payload over the data channels (optionally to one peer). */
+  function sendRoom(payload, onlyPeer) {
+    var peers = onlyPeer ? [onlyPeer] : peerList();
+    if (!peers.length) return false;
+    var text;
+    try {
+      text = JSON.stringify(payload);
+    } catch (err) {
+      return false;
+    }
+    for (var i = 0; i < peers.length; i++) {
+      try {
+        peers[i].send(text);
+      } catch (err) {
+        /* the peer closed mid-broadcast */
+      }
+    }
+    return true;
+  }
+
+  function peerByPlayerId(playerId) {
+    var peers = peerList();
+    for (var i = 0; i < peers.length; i++) {
+      if (peers[i].playerId === playerId) return peers[i];
+    }
+    return null;
+  }
+
+  function handleRoomData(peer, text) {
+    var payload;
+    try {
+      payload = JSON.parse(text);
+    } catch (err) {
+      return;
+    }
+    if (!peer || !payload || typeof payload !== "object") return;
+    receiveRoomPayload(peer.playerId, payload);
+  }
+
+  /** The room state machine, driven by messages on the data channel. */
+  function receiveRoomPayload(from, payload) {
+    if (!from || !payload || typeof payload !== "object") return;
+    if (payload.colors && protocol && from !== selfId) {
+      remoteInfo[protocol.playerIdHash(from)] = {
+        name: payload.name || "Player",
+        colors: payload.colors,
+      };
+    }
     room.handleMessage(from, payload);
     if (payload.t === "start") startRaceOnTrack(payload.track);
-    if (!transport) return;
     if (payload.t === "hello") {
-      transport.send({ t: "welcome", name: selfName });
-      if (room.snapshot().isHost) transport.send(room.settingsMessage());
-      if (localState) transport.send(room.stateMessage(localState));
+      // Answer only the peer that said hello; a broadcast reply would be a
+      // message storm in a full room.
+      var peer = peerByPlayerId(from);
+      sendRoom(
+        {
+          t: "welcome",
+          name: selfName,
+          host: room.ownsRoom(),
+          colors: currentCarColors(),
+        },
+        peer
+      );
+      if (room.snapshot().isHost) sendRoom(room.settingsMessage(), peer);
+      if (localState) sendRoom(room.stateMessage(localState), peer);
     }
-    if (payload.t === "welcome" || payload.t === "settings") {
-      refreshOpenView();
+    if (payload.t === "welcome" || payload.t === "settings") refreshOpenView();
+  }
+
+  /** Announces a freshly opened peer, and answers its hello on the same link. */
+  function registerPeer(peer) {
+    // The data channel is the room channel, so the roster is updated here
+    // rather than waiting for a broadcast: a hidden tab still renders the
+    // other car, and the lobby shows the peer immediately.
+    room.handleMessage(peer.playerId, { t: "hello", name: peer.nickname });
+    sendRoom(helloMessage(), peer);
+    if (room.snapshot().isHost) sendRoom(room.settingsMessage(), peer);
+    if (localState) sendRoom(room.stateMessage(localState), peer);
+  }
+
+  // ---------------------------------------------------- peer-to-peer netcode
+
+  function startRenderLoop() {
+    if (renderLoop !== null || !carRenderer) return;
+    var last = 0;
+    function frame(time) {
+      renderLoop = window.requestAnimationFrame(frame);
+      var dt = last ? Math.min(0.1, (time - last) / 1000) : 0.016;
+      last = time;
+      try {
+        carRenderer.sync(net.remoteCars ? net.remoteCars() : [], dt);
+      } catch (err) {
+        /* a bad remote car must never break the game loop */
+      }
     }
+    renderLoop = window.requestAnimationFrame(frame);
+  }
+
+  function startLink(asHost) {
+    if (!linkModule || !protocol || !signaling) return;
+    if (link) link.close();
+    remoteStates = {};
+    remoteInfo = {};
+    link = linkModule.createLink({
+      role: asHost ? "host" : "guest",
+      signaling: signaling,
+      self: { id: selfId, name: selfName, carStyle: currentCarColors() },
+      maxPlayers: room.maxPlayers,
+      iceServers: config.iceServers,
+      onPeer: function (peer) {
+        remoteInfo[protocol.playerIdHash(peer.playerId)] = {
+          name: peer.nickname,
+          colors: peer.carStyle,
+        };
+        peer.onMessage(function (data) {
+          if (typeof data === "string") handleRoomData(peer, data);
+          else handleCarData(data, peer);
+        });
+        registerPeer(peer);
+        refreshOpenView();
+      },
+      onPeerLeave: function (peer) {
+        if (peer && peer.playerId) room.handleMessage(peer.playerId, { t: "bye" });
+        refreshOpenView();
+      },
+      onError: function (message) {
+        statusDetail = message;
+        refreshOpenView();
+      },
+    });
+    remoteInfo[protocol.playerIdHash(selfId)] = {
+      name: selfName,
+      colors: currentCarColors(),
+    };
+    link.connect();
+    // The host's socket is the room's front door: tell any guest that is
+    // already waiting that it can stop waiting for the retry timer.
+    if (asHost) link.announce();
+    if (!asHost && typeof document !== "undefined") {
+      document.addEventListener("visibilitychange", function () {
+        if (document.hidden || !link || link.peerList().length) return;
+        link.retryJoin();
+      });
+    }
+    startRenderLoop();
+  }
+
+  /** Host relays car updates; every client stores the newest state per car. */
+  function handleCarData(data, fromPeer) {
+    if (!protocol) return;
+    var message;
+    try {
+      // Peers exchange the client -> host CarUpdate the game itself sends;
+      // the host -> client layout belongs on the host's reliable stream.
+      message = protocol.parseFromClient(data);
+    } catch (err) {
+      return;
+    }
+    if (message.type !== "carUpdate") return;
+    remoteStates[message.id] = { state: message.state, at: Date.now() };
+    if (room.snapshot().isHost && link) {
+      var peers = link.peerList();
+      for (var i = 0; i < peers.length; i++) {
+        if (peers[i] !== fromPeer) peers[i].sendUnreliable(data);
+      }
+    }
+  }
+
+  function sendCarState() {
+    if (!link || !protocol || !localFullState) return;
+    var peers = link.peerList();
+    if (!peers.length) return;
+    var bytes;
+    try {
+      bytes = protocol.carUpdate(protocol.playerIdHash(selfId), 0, localFullState);
+    } catch (err) {
+      return;
+    }
+    for (var i = 0; i < peers.length; i++) peers[i].sendUnreliable(bytes);
   }
 
   function connect(code, asHost) {
     leave();
+    room.setHost(!!asHost);
     var normalized = core.normalizeRoomCode(code);
     if (!normalized) {
       status = "error";
@@ -243,15 +518,15 @@
     statusDetail = "";
     openLobby();
 
-    pickTransport(normalized)
-      .then(function (t) {
-        transport = t;
-        t.onMessage(handlePayload);
-        t.send(room.hello());
-        if (room.snapshot().isHost) t.send(room.settingsMessage());
-        lastHelloAt = Date.now();
+    pickSignaling(normalized)
+      .then(function (sig) {
+        signaling = sig;
+        signaling.onMessage(handlePayload);
+        startLink(asHost);
         status = "joined";
-        statusDetail = "";
+        statusDetail = sig.relayed
+          ? ""
+          : "Online relay unavailable - same-browser tabs only.";
         startLoop();
         openLobby();
       })
@@ -279,18 +554,29 @@
 
   function leave() {
     stopLoop();
-    if (transport) {
+    if (link) {
       try {
-        transport.send(room.bye());
+        sendRoom(room.bye());
       } catch (err) {
-        /* transport already gone */
+        /* peer already gone */
       }
       try {
-        transport.close();
+        link.close();
       } catch (err) {
         /* already closed */
       }
-      transport = null;
+      link = null;
+    }
+    remoteStates = {};
+    remoteInfo = {};
+    if (carRenderer) carRenderer.reset();
+    if (signaling) {
+      try {
+        signaling.close();
+      } catch (err) {
+        /* already closed */
+      }
+      signaling = null;
     }
     room.leave();
     status = "idle";
@@ -300,17 +586,20 @@
   function startLoop() {
     stopLoop();
     loop = window.setInterval(function () {
-      if (!transport) return;
+      if (!signaling) return;
       room.tick();
+      sendCarState();
       if (localState) {
         room.setLocalState(localState);
         // Nobody is listening while alone in the room, and a peer that joins
         // asks for the current state with its hello. Not broadcasting saves a
         // message every 80 ms during solo practice runs.
-        if (room.snapshot().count > 1) transport.send(room.stateMessage(localState));
-      } else if (Date.now() - lastHelloAt > HELLO_INTERVAL_MS) {
-        transport.send(room.hello());
-        lastHelloAt = Date.now();
+        if (room.snapshot().count > 1) sendRoom(room.stateMessage(localState));
+      } else if (Date.now() - lastHeartbeatAt > LOBBY_HEARTBEAT_MS) {
+        // Presence only: a state message with no car state refreshes lastSeen
+        // and adds a peer whose hello was missed, without provoking a reply.
+        sendRoom(room.stateMessage(null));
+        lastHeartbeatAt = Date.now();
       }
     }, STATE_INTERVAL_MS);
   }
@@ -329,13 +618,36 @@
   net.watchGameTrackScreen = watchGameTrackScreen;
   net.remoteCars = function () {
     var snap = room.snapshot();
+    var now = Date.now();
     var out = [];
     for (var i = 0; i < snap.players.length; i++) {
       var p = snap.players[i];
       if (p.isLocal || !p.state) continue;
-      out.push({ id: p.id, name: p.name, state: p.state, age: p.age });
+      var hash = protocol ? protocol.playerIdHash(p.id) : null;
+      var info = (hash !== null && remoteInfo[hash]) || {};
+      var network = hash !== null ? remoteStates[hash] : null;
+      out.push({
+        id: p.id,
+        hash: hash,
+        name: info.name || p.name,
+        colors: info.colors || "",
+        state: p.state,
+        networkState:
+          network && now - network.at < 3000 ? network.state : null,
+        receivedAt: network ? network.at : 0,
+        age: p.age,
+      });
     }
     return out;
+  };
+  net.remoteRenderer = carRenderer;
+  net.link = function () {
+    return link;
+  };
+  // Debug/testing hook: lets a driver wait until the capture-phase track
+  // interceptor is bound to the screen it is about to click.
+  net.trackPick = function () {
+    return trackPick;
   };
   net.host = host;
   net.join = join;
@@ -728,10 +1040,14 @@
       return;
     }
     passScheduled = true;
-    window.requestAnimationFrame(function () {
+    var run = function () {
       passScheduled = false;
       runDomPass();
-    });
+    };
+    // requestAnimationFrame freezes in a background tab, which is the normal
+    // state of the second window during a race. Timers keep running there.
+    if (document.hidden) window.setTimeout(run, 50);
+    else window.requestAnimationFrame(run);
   }
 
   function watchMenu() {
@@ -754,6 +1070,23 @@
       }
     });
     observer.observe(host, { childList: true, subtree: true });
+
+    // The game builds its track screen asynchronously, and it may already be
+    // mounted (or mutate only while this tab is hidden), so mutations alone
+    // can leave a pending start waiting forever. Poll only while one is open.
+    if (typeof window.setInterval === "function") {
+      window.setInterval(function () {
+        if (!trackPick.active && !trackPick.pending) return;
+        // Call the watcher directly: a pass scheduled through rAF before this
+        // tab was hidden never runs, and its `passScheduled` flag would block
+        // every later pass - leaving the host stuck on the track list.
+        try {
+          watchGameTrackScreen();
+        } catch (err) {
+          /* the next tick retries */
+        }
+      }, 250);
+    }
   }
 
   // --- join dialog ----------------------------------------------------------
@@ -956,7 +1289,7 @@
 
   // --- track picker (reuses the game's own Play-menu screen) ----------------
 
-  var trackPick = { active: false, bound: null, seen: false, pending: null };
+  var trackPick = { active: false, bound: null, seen: false, pending: null, playClickedAt: 0 };
 
   function closestWithClass(node, className) {
     var current = node;
@@ -1052,10 +1385,14 @@
    * interceptor is switched off first, so the game's real "start this track"
    * handler runs and the race begins normally.
    */
+  function findMenuPlayTile() {
+    var container = document.querySelector('.menu > .main-buttons-container');
+    return container ? findTileByIcon(container, 'play.svg') : null;
+  }
+
   function startRaceOnTrack(track) {
     if (!track) return;
-    var container = document.querySelector('.menu > .main-buttons-container');
-    var play = container ? findTileByIcon(container, 'play.svg') : null;
+    var play = findMenuPlayTile();
     if (!play) {
       // The player is not on the main menu (garage, results screen, ...).
       status = "error";
@@ -1066,27 +1403,78 @@
     }
     trackPick.active = false;
     trackPick.seen = false;
-    trackPick.pending = { track: track, deadline: Date.now() + 8000 };
+    // A guest that has never opened the Play menu loads every track card
+    // from scratch, which can take a while on a slow device. Ten seconds was
+    // short enough that the guest gave up and stayed in the lobby while the
+    // host raced.
+    trackPick.pending = {
+      track: track,
+      stage: "card",
+      deadline: Date.now() + 60000,
+      playClickedAt: Date.now(),
+    };
     closeOverlay();
     play.click();
   }
 
-  /** Clicks the track card whose title matches the host's file name. */
-  function startPendingRace(screenNode) {
-    var card = findTrackCard(screenNode, trackPick.pending.track);
-    if (card) {
-      trackPick.pending = null;
-      // The game binds its start handler to the card's button, so click that
-      // when it exists rather than assuming the wrapper is interactive.
-      var target = card.querySelector("button") || card;
-      target.click();
-      return true;
+  /** The game's own Play button on the track preview screen. */
+  function findPreviewPlay() {
+    var buttons = document.querySelectorAll(".menu button.play");
+    for (var i = 0; i < buttons.length; i++) {
+      if (buttons[i].getBoundingClientRect().width > 0) return buttons[i];
     }
-    if (Date.now() > trackPick.pending.deadline) {
-      var wanted = prettyTrackName(trackPick.pending.track);
+    return null;
+  }
+
+  /**
+   * Drives the game's two-step start: click the matching card on the track
+   * list, which opens that track's preview, then click Play there. Clicking a
+   * card alone only previews the track - it does not start a race.
+   */
+  function startPendingRace() {
+    var pending = trackPick.pending;
+    if (!pending) return false;
+    if (document.hidden) {
+      // The game builds its screens on requestAnimationFrame, which a
+      // background tab freezes. Expiring a start here would strand a guest
+      // whose screen was off or whose tab was behind another window.
+      pending.deadline = Math.max(pending.deadline, Date.now() + 30000);
+      return false;
+    }
+    if (pending.stage === "card") {
+      var screenNode = document.querySelector(".track-selection");
+      if (screenNode) {
+        var card = findTrackCard(screenNode, pending.track);
+        if (card) {
+          pending.stage = "play";
+          pending.deadline = Date.now() + 15000;
+          // The game's handler lives on the card's button.
+          (card.querySelector("button") || card).click();
+          return true;
+        }
+      } else if (Date.now() - pending.playClickedAt > 1500) {
+        // A click made while the tab was hidden can be swallowed: the game's
+        // menu builds on requestAnimationFrame, which background tabs freeze.
+        // Re-open it until the screen actually appears.
+        var playTile = findMenuPlayTile();
+        if (playTile) {
+          pending.playClickedAt = Date.now();
+          playTile.click();
+        }
+      }
+    } else {
+      var playButton = findPreviewPlay();
+      if (playButton) {
+        trackPick.pending = null;
+        playButton.click();
+        return true;
+      }
+    }
+    if (Date.now() > pending.deadline) {
+      var wanted = prettyTrackName(pending.track);
       trackPick.pending = null;
       status = "error";
-      statusDetail = 'Track "' + wanted + '" is not in this player\'s list';
+      statusDetail = 'Track "' + wanted + '" could not be opened';
       closeGameTrackScreen();
       openLobby();
     }
@@ -1098,7 +1486,10 @@
     for (var i = 0; i < cards.length; i++) {
       var titleNode = cards[i].querySelector('.track-title p');
       if (!titleNode) continue;
-      if (matchTrackFile(titleNode.textContent) === track) return cards[i];
+      var title = titleNode.textContent.trim();
+      // matchTrackFile needs tracks.json; before it loads it returns the title
+      // unchanged, so compare both the mapped name and the raw title.
+      if (matchTrackFile(title) === track || title === track) return cards[i];
     }
     return null;
   }
@@ -1115,10 +1506,19 @@
     if (screenNode) {
       trackPick.seen = true;
       if (trackPick.bound !== screenNode) bindGameTrackScreen(screenNode);
-      if (trackPick.pending) startPendingRace(screenNode);
+      // The track list stays open while the player chooses: only a pending
+      // start has anything to do here. Falling through would treat the open
+      // screen as "closed without a selection".
+      if (trackPick.pending) startPendingRace();
       return;
     }
     trackPick.bound = null;
+    // A preview opened by a pending start replaces the list, so advance the
+    // start even though no track screen is mounted right now.
+    if (trackPick.pending) {
+      startPendingRace();
+      return;
+    }
     if (trackPick.active && trackPick.seen) {
       // Closed without a selection (Back), so return to the host dialog.
       trackPick.active = false;
@@ -1143,6 +1543,8 @@
     var body = el("div", "mp-body");
     if (status === "error" && statusDetail) {
       body.appendChild(el("p", "mp-error", statusDetail));
+    } else if (statusDetail) {
+      body.appendChild(el("p", "mp-note", statusDetail));
     }
 
     var codeSection = el("div", "mp-section");
@@ -1153,11 +1555,25 @@
     settingsLine.push(snap.maxPlayers + " players max");
     if (snap.settings.track) settingsLine.push(prettyTrackName(snap.settings.track));
     codeSection.appendChild(el("p", "mp-note", settingsLine.join(" · ")));
-    if (transport && transport.label) {
-      codeSection.appendChild(el("p", "mp-note", "Connection: " + transport.label));
-    } else if (!config.ablyKey) {
+    if (link) {
+      var peerCount = link.peerList().length;
       codeSection.appendChild(
-        el("p", "mp-note", "Same-browser tabs only until an Ably key is configured.")
+        el(
+          "p",
+          "mp-note",
+          "Connection: WebRTC · " +
+            peerCount +
+            (peerCount === 1 ? " peer" : " peers")
+        )
+      );
+    } else if (signaling && signaling.label) {
+      codeSection.appendChild(el("p", "mp-note", "Signaling: " + signaling.label));
+    } else {
+      codeSection.appendChild(el("p", "mp-note", "Signaling: connecting..."));
+    }
+    if (signaling && !signaling.relayed) {
+      codeSection.appendChild(
+        el("p", "mp-note", "Online relay unavailable - only tabs of this browser can join.")
       );
     }
     body.appendChild(codeSection);
@@ -1208,7 +1624,7 @@
       start.addEventListener("click", function () {
         var message = room.beginRace();
         if (!message) return;
-        if (transport) transport.send(message);
+        sendRoom(message);
         startRaceOnTrack(message.track);
       });
       footer.appendChild(start);
@@ -1279,8 +1695,13 @@
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && overlay) closeOverlay();
     });
+    // A start that arrived while this tab was hidden can resume when the
+    // player comes back to it.
+    document.addEventListener("visibilitychange", function () {
+      if (!document.hidden && trackPick.pending) startPendingRace();
+    });
     window.addEventListener("beforeunload", function () {
-      if (transport) transport.send(room.bye());
+      sendRoom(room.bye());
     });
     renderRaceChip();
   }

@@ -39391,6 +39391,11 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
         }
         ,
         pR = function() {
+            if (window.PolyTrackNetGhostHook) try {
+                window.PolyTrackNetGhostHook(function(t) {
+                    return new Qw(null, t, null, null, wR(this, bI, "f"), wR(this, AI, "f"), wR(this, vI, "f"), wR(this, gI, "f"), wR(this, kI, "f"))
+                }.bind(this))
+            } catch (__mpGhostError) {}
             var e;
             if (wR(this, kI, "f").getSettingBoolean(el.GhostCarEnabled))
                 for (const t of wR(this, YI, "f")) {

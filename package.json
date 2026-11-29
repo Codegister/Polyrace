@@ -5,7 +5,7 @@
   "scripts": {
     "serve": "node scripts/serve.js",
     "build": "node scripts/build-site.js",
-    "test": "node scripts/run-tests.js && node scripts/test-multiplayer.js",
+    "test": "node scripts/run-tests.js && node scripts/test-protocol.js && node scripts/test-signaling.js && node scripts/test-multiplayer.js",
     "verify:deploy": "node scripts/verify-deploy.js",
     "audit:leaderboard": "node scripts/audit-leaderboard.js",
     "update-fallbacks": "node scripts/update-track-fallbacks.js"

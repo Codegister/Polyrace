@@ -45,6 +45,36 @@
     return worker;
   }
 
+  /*
+   * Single-instance guard, reverse-engineered from 0.5.2.
+   *
+   * The 0.5.2 build opens `BroadcastChannel("polytrack-single-instance")`,
+   * posts "new-instance" and lets an older tab answer "conflict"; the new tab
+   * then refuses to run. 0.6.0 added multiplayer and dropped that restriction
+   * (its bundle has no such channel), because a second local window is exactly
+   * how multiplayer is played. Giving each tab its own private channel keeps
+   * both windows alive without touching any other BroadcastChannel use.
+   */
+  if (typeof BroadcastChannel === "function") {
+    var NativeBroadcastChannel = BroadcastChannel;
+    var MultiInstanceChannel = function (name, options) {
+      var channelName = String(name);
+      if (channelName === "polytrack-single-instance") {
+        channelName = channelName + "-" + Math.random().toString(36).slice(2);
+      }
+      return options === undefined
+        ? new NativeBroadcastChannel(channelName)
+        : new NativeBroadcastChannel(channelName, options);
+    };
+    MultiInstanceChannel.prototype = NativeBroadcastChannel.prototype;
+    try {
+      Object.setPrototypeOf(MultiInstanceChannel, NativeBroadcastChannel);
+    } catch (err) {
+      /* older engines: prototype assignment above is enough */
+    }
+    window.BroadcastChannel = MultiInstanceChannel;
+  }
+
   if (typeof Worker === "function") {
     var NativeWorker = Worker;
     var TappedWorker = function (url, options) {

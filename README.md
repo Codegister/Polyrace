@@ -216,11 +216,14 @@ and the run procedure in the final report.
 
 Host a race, share a 5-character invite code, race the same track together.
 
-The netcode is a separate layer (`multiplayer/`) that hooks the game's
-simulation worker through a `Worker` wrapper — the minified bundles are not
-modified. Out of the box it relays between tabs of the same browser; real
-online play needs an Ably key in `multiplayer/config.js`. Full details,
-including the reverse-engineered worker protocol, are in `MULTIPLAYER.md`.
+The netcode is a separate layer (`multiplayer/`) that taps the game's
+simulation worker through a `Worker` wrapper and reuses the game's ghost-car
+class for opponents through one small hook in `main.bundle.js`. Car state,
+presence, host settings and the race start travel over WebRTC data channels;
+signaling runs over a public relay addressed by the invite code (no account or
+key), with `BroadcastChannel` as an instant same-browser shortcut. An Ably key
+in `multiplayer/config.js` can replace the public relay. Full details,
+including the reverse-engineered protocol, are in `MULTIPLAYER.md`.
 
 ```bash
 npm run build && SERVE_DIR=dist npm run serve   # then open two tabs

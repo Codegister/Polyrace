@@ -96,6 +96,13 @@
     var onChange = opts.onChange || function () {};
     var roomCode = opts.roomCode || null;
 
+    // The player who created the room owns it. Falling back to the lowest id
+    // keeps old rooms (and the unit tests) working, but a joiner must never
+    // take host status - and with it the host's track and settings - just
+    // because its random id sorts first.
+    var selfIsHost = !!opts.isHost;
+    var assignedHost = selfIsHost ? selfId : null;
+
     // id -> {id, name, lastSeen, state}
     var players = new Map();
 
@@ -154,9 +161,13 @@
       return players.delete(id);
     }
 
-    // Host is derived, never elected: the lowest id present is the host, so
-    // every client agrees without a negotiation round-trip.
+    // An explicit host (the room's creator) wins. Only when that player is
+    // gone does host status fall back to the lowest id, which every client
+    // computes the same way without a negotiation round-trip.
     function hostId() {
+      if (assignedHost !== null) {
+        if (assignedHost === selfId || players.has(assignedHost)) return assignedHost;
+      }
       var lowest = null;
       players.forEach(function (entry) {
         if (lowest === null || entry.id < lowest) lowest = entry.id;
@@ -257,9 +268,11 @@
         var changed = false;
         switch (message.t) {
           case "hello":
+            if (message.host) assignedHost = fromId;
             changed = !!addPeer(fromId, message.name);
             break;
           case "welcome":
+            if (message.host) assignedHost = fromId;
             if (!players.has(fromId)) {
               changed = !!addPeer(fromId, message.name);
             }
@@ -289,6 +302,7 @@
             break;
           case "bye":
             changed = removePeer(fromId);
+            if (fromId === assignedHost) assignedHost = null;
             break;
           default:
             return false;
@@ -311,6 +325,7 @@
           if (!entry.isLocal && entry.lastSeen < cutoff) stale.push(entry.id);
         });
         for (var i = 0; i < stale.length; i++) {
+          if (stale[i] === assignedHost) assignedHost = null;
           players.delete(stale[i]);
           dropped = true;
         }
@@ -319,7 +334,18 @@
       },
 
       hello: function () {
-        return { t: "hello", name: selfName };
+        return { t: "hello", name: selfName, host: selfIsHost };
+      },
+
+      /** True only for the client that created the room (never derived). */
+      ownsRoom: function () {
+        return selfIsHost;
+      },
+
+      /** Marks this client as the room's owner (call before join). */
+      setHost: function (isHost) {
+        selfIsHost = !!isHost;
+        assignedHost = selfIsHost ? selfId : null;
       },
 
       stateMessage: function (state) {

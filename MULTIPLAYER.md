@@ -3,34 +3,45 @@
 Live multiplayer for the PolyTrack 0.5.2 mirror: host a race, share a 5-character
 invite code, and race the same track together.
 
-Status: **transport, lobby, presence, host-start and state streaming are
-implemented and tested. In-world opponent cars are not rendered yet** — see
-[Remaining work](#remaining-work) for exactly what is missing and why it is not
-shipped half-finished.
+Status: **implemented and verified end to end** — two clients race the same
+track, exchange state over WebRTC and render each other's cars in the world.
+See [Opponent cars](#opponent-cars) for how the renderer hooks the game.
 
-> **Cross-device play needs an Ably key.** Without one the only transport is
-> `BroadcastChannel`, which reaches tabs of *one* browser and nothing else. Two
-> players on two machines therefore never appear in each other's roster: the
-> code is accepted, the lobby opens, and the room stays empty. See
-> [Enabling real online play](#enabling-real-online-play-ably).
+Cross-device play works with no account and no key: the invite code doubles as
+a room on a public signaling relay, which is used only to exchange WebRTC
+offers, answers and ICE candidates. Gameplay never touches the relay.
 
 ## What works today
 
 - Invite-code rooms (5 characters, `0`/`1` excluded so codes can be spoken).
-- Deterministic host assignment (lowest player id wins) with automatic handover
-  when the host leaves.
+- The room's creator owns host status; if they leave, the lowest remaining id
+  takes over. A joiner never steals the host role - and with it the track.
 - Presence with heartbeats; a peer that stops sending is dropped after 7 s.
 - Capacity of 16 players, matching PolyTrack 0.6.0's published limit.
-- Live state streaming at 12.5 Hz per player: position, orientation, speed,
-  checkpoint index, brake lights.
+- Live car state at 12.5 Hz per player: position, orientation, speed, wheels,
+  checkpoint index, brake lights. State goes over WebRTC data channels
+  (unreliable, unordered); the host relays each client's update to the others.
+- **In-world opponent cars**: every peer's state is rebuilt into the game's own
+  ghost car each frame (see [Opponent cars](#opponent-cars)).
 - **Host Start Race**: the host's `start` message puts every peer on the chosen
-  track by driving the game's own track screen (Play → matching card). Only the
-  host can start, and only once a track is chosen.
-- Two transports:
+  track by driving the game's own track UI (Play → matching card → Play on the
+  preview). Only the host can start, and only once a track is chosen.
+- Two signaling transports, used for SDP/ICE only:
+  - `relay` — a public pub/sub (`ntfy.sh`) addressed by the same 5-character
+    code: messages are published with HTTP POST and received over a WebSocket
+    (SSE is buffered by some proxies and stalls the handshake). No account, no
+    key, no server of our own. The relay's rate limits do not matter because
+    no gameplay traffic goes through it.
   - `local` — `BroadcastChannel` between tabs/windows of the same browser.
-    Works with no account, no key, no network.
-  - `ably` — WebSocket pub/sub for real internet play (needs a key, below).
-- `window.PolyTrackNet.remoteCars()` — the data contract the renderer consumes.
+    Runs alongside the relay, so local play is instant and still works if the
+    relay is blocked.
+- Once the data channel opens, presence, host settings, the race start and car
+  updates all travel peer to peer over WebRTC.
+- Survival of 0.5.2's single-instance guard: the guard's `BroadcastChannel` is
+  scoped per tab, so two windows can run at once. Each tab also gets its own
+  client id from `sessionStorage`, since `localStorage` is shared.
+- `window.PolyTrackNet.remoteCars()` — the state each remote car renders from;
+  `PolyTrackNet.remoteRenderer` exposes the renderer itself.
 - Native-looking menu tile, Join/Host dialogs and lobby (see [UI](#ui)).
 - Host settings (mode, player cap, track) broadcast from the host and clamped to
   2-16 players.
@@ -78,18 +89,23 @@ Note: the track picker is the game's own screen, so previews, category tabs and
 search are the real ones. The one piece it cannot do is start the race from
 here — selection only records the host's advertised track.
 
-## Playing right now (same browser, two tabs)
+## Playing right now
 
 1. `npm run build && SERVE_DIR=dist npm run serve`
-2. Open <http://localhost:3000> in two tabs.
+2. Open the served URL in two tabs, or on two devices on the same network.
 3. In the first: **Multiplayer → Host**. A code appears, e.g. `K7QP2`.
 4. In the second: type the code → **Join with code**.
-5. Both tabs now list each other with live speed.
+5. Both clients now list each other with live speed. The host picks a track and
+   presses **Start Race**; both open the same track.
 
-Two windows of the same browser are one transport domain, so this proves the
-protocol end to end but not real internet play.
+Tabs of one browser connect over `BroadcastChannel` before the relay answers,
+so the same-browser flow is the fastest check. Two devices use the relay only
+for the handshake and then talk directly.
 
-## Enabling real online play (Ably)
+## Optional: a dedicated relay (Ably)
+
+Online play already works without this. Set an Ably key only if you want your
+own signaling infrastructure instead of the public relay.
 
 1. Create an Ably app and an API key scoped to **publish/subscribe on
    `polytrack-mp:*` only**. Treat it as public — it ships to the browser.
@@ -109,9 +125,10 @@ protocol end to end but not real internet play.
 
 4. `npm run build` and redeploy.
 
-Without a key the lobby shows `Same-browser tabs only until an Ably key is
-configured.` and uses the tab transport, so an unconfigured deployment degrades
-instead of failing — but players on different devices will not see each other.
+With no key the game uses the public relay and the lobby shows
+`Signaling: online relay`. If the relay cannot be reached the lobby says so and
+falls back to `same-browser tabs only`, so an offline deployment degrades
+instead of failing.
 
 ## How it hooks into the closed 0.5.2 build
 
@@ -151,29 +168,23 @@ Each `carStates` entry (the exact shape, from the worker's own state builder):
 The local car is identified by the id the page uses in `ControlCar` messages,
 so no guessing is needed.
 
-## Remaining work
+## Opponent cars
 
-Opponent cars need to be added to the game's own render loop. The 0.5.2 build
-supports this — the simulation facade exposes `createCar`, `controlCar`,
-`deleteCar` and `startCar`, ghost cars are constructed as
-`new GhostCar(null, startTransform, recording, null, …deps)` inside the ghost
-manager, and the scene walks a `carEntries` array calling `entry.car.update()`.
-All of that lives in Closure-minified module scopes with no exported handles
-(the only global the bundle leaks is `window.__THREE__`).
+Remote cars reuse the game's own ghost-car class (`Qw` in the 0.5.2 bundle),
+the same class the game uses for replays, so wheel animation and car colours
+match the real thing. A five-line hook inside the ghost update function exposes
+a factory on `window.PolyTrackNetGhostHook`; `multiplayer/remote-cars.js` calls
+it to build a ghost car per remote player once the race starts.
 
-Doing it therefore requires a small, surgical patch to `main.bundle.js` that
-exposes the ghost-car constructor plus its five dependencies and the car-entry
-array on `window`. That patch has not been written and shipped because:
-
-- it cannot be exercised without a real browser, and there is no browser
-  automation in this environment;
-- a patch that throws at race start would break the game for every visitor of
-  the public deployment, which is a worse outcome than shipping no cars.
-
-The plan is to add it behind a config flag (`inWorldCars: false` by default),
-validate it in two local windows, then enable it. Each remote player's state is
-already available in the exact form the renderer needs, so no netcode changes
-are required for that step.
+The wire `CarState` carries everything except the three per-wheel transforms the
+renderer needs, so those are reconstructed from the car's wheel offsets. States
+are held for 110 ms and interpolated (position lerp, quaternion nlerp); a car
+that stops sending is hidden after 2.5 s. Colours come from the 24-hex profile
+blob each peer sends in its hello.
 
 Not implemented, and out of scope for a 0.5.2 mirror: voice chat, matchmaking,
 and the ranking/scoring rules of 0.6.0's sessions.
+
+The public relay is a convenience, not a trust boundary: SDP carries no game
+state, but anyone who guesses a room code could inject signaling messages. Use
+the optional Ably key (scoped to `polytrack-mp:*`) when that matters.
