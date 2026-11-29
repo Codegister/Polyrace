@@ -213,6 +213,35 @@ addTest("The car stripe texture is shared across cars", () => {
   );
 });
 
+addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
+  const source = fs.readFileSync(path.join(repoRoot, "main.bundle.js"), "utf8");
+  ensure(
+    source.includes("t.replay.replay.getFrame(0)") &&
+      source.includes("t.car.setCarState(o)"),
+    "pR must rewind an existing ghost car to the first replay frame"
+  );
+  ensure(
+    source.includes("sR.set(this, 120)"),
+    "ghosts must not ask the worker to simulate 10,000 frames past the recording"
+  );
+  ensure(
+    source.includes("(n.frames >= e || null != n.finishFrames)"),
+    "a ghost's worker car must be released when its recording finishes"
+  );
+  const worker = fs.readFileSync(
+    path.join(repoRoot, "simulation_worker.bundle.js"),
+    "utf8"
+  );
+  ensure(
+    worker.includes("!e.model.hasFinished()"),
+    "the ghost worker must stop simulating at the recording's finish"
+  );
+  ensure(
+    worker.includes("setInterval(c, 8)"),
+    "the ghost worker must yield between simulation slices"
+  );
+});
+
 addTest("Repo docs inside shipped directories are not published", () => {
   const buildScript = fs.readFileSync(path.join(repoRoot, "scripts", "build-site.js"), "utf8");
   ensure(

@@ -39394,14 +39394,14 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
             var e;
             if (wR(this, kI, "f").getSettingBoolean(el.GhostCarEnabled))
                 for (const t of wR(this, YI, "f")) {
-                    null != t.car && (t.car.dispose(),
-                    t.car = null);
                     const n = wR(this, gI, "f").getStartTransform();
                     if (null == n)
                         throw new Error("Start transform is null");
                     if (t.settings.recording != (null === (e = t.replay) || void 0 === e ? void 0 : e.recording) && (null != t.carId && (wR(this, mI, "f").deleteCar(t.carId),
                     t.carId = null),
-                    t.replay = null),
+                    t.replay = null,
+                    null != t.car && (t.car.dispose(),
+                    t.car = null)),
                     null == t.replay) {
                         const e = t.settings.time.numberOfFrames + wR(this, sR, "f")
                           , i = new xP
@@ -39414,7 +39414,7 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                                 speedKmh: n.speedKmh
                             }),
                             a = n.nextCheckpointIndex),
-                            n.frames >= e && null != t.carId && (null != n.finishFrames && n.finishFrames == t.settings.time.numberOfFrames || vR(this, JI, !0, "f"),
+                            (n.frames >= e || null != n.finishFrames) && null != t.carId && (null != n.finishFrames && n.finishFrames == t.settings.time.numberOfFrames || vR(this, JI, !0, "f"),
                             wR(this, mI, "f").deleteCar(t.carId),
                             t.carId = null),
                             t.loadedFrames = n.frames,
@@ -39432,6 +39432,24 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                         },
                         t.checkpoints = r
                     }
+                    /* PolyTrack ghost reuse: a start reset used to dispose and
+                       rebuild every ghost car, reallocating its two cameras,
+                       particle buffer, four skid trails and six mesh and
+                       material clones in the reset frame. Rewinding the
+                       existing car clears its skid trails and particles and
+                       resets its cameras (setCarState does both when the
+                       frame jumps), so a reset allocates no ghost objects. */
+                    const o = t.replay.replay.getFrame(0);
+                    if (null != t.car && null != o) {
+                        t.car.setCarState(o),
+                        t.car.setVisible(!0),
+                        t.car.isPaused = !1,
+                        t.car.audioVolume = .35,
+                        t.hasEnded = !1;
+                        continue
+                    }
+                    null != t.car && (t.car.dispose(),
+                    t.car = null);
                     const i = new Qw(null,n,t.settings.recording,null,wR(this, bI, "f"),wR(this, AI, "f"),wR(this, vI, "f"),wR(this, gI, "f"),wR(this, kI, "f"));
                     i.setColors(t.settings.carColors),
                     i.audioVolume = .35,
@@ -39517,7 +39535,7 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                 rR.set(this, null),
                 aR.set(this, !1),
                 this.isPaused = !1,
-                sR.set(this, 1e4),
+                sR.set(this, 120),
                 vR(this, fI, e, "f"),
                 vR(this, mI, t, "f"),
                 vR(this, gI, n, "f"),

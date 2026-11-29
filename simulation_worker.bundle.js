@@ -29155,7 +29155,7 @@
                                     } else
                                         setInterval(l, 1e3 / 60);
                                 else
-                                    setInterval(c)
+                                    setInterval(c, 8)
                             }(n);
                             break
                         }
@@ -29578,7 +29578,7 @@
                                     if (e.model.hasStarted()) {
                                         if (null == e.targetSimulationTime)
                                             throw new Error("Non-realtime simulation requires targetSimulationTime");
-                                        e.model.getTime().numberOfFrames < Sh.maxFrames && e.model.getTime().lessThan(e.targetSimulationTime) && !e.isPaused && (t.push(a(e)),
+                                        e.model.getTime().numberOfFrames < Sh.maxFrames && !e.model.hasFinished() && e.model.getTime().lessThan(e.targetSimulationTime) && !e.isPaused && (t.push(a(e)),
                                         i = !1)
                                     }
                                 if (i)
