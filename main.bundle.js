@@ -29014,6 +29014,15 @@
             static createTexture(e) {
                 if (null == Nv.images)
                     throw new Error("Car images are not loaded yet");
+                /* PolyTrack shared car texture: the stripe mask is identical for
+                   every car, and a race restart (reset to the start) disposes
+                   and rebuilds the player car and every ghost car. Rasterising
+                   a fresh 2048x2048 canvas and uploading it per car made that
+                   reset a multi-texture stall on an iPad, so build it once and
+                   hand the same texture to every car. Colours stay per car:
+                   they are material colours and uniforms. */
+                if (null != Nv.sharedTexture)
+                    return Nv.sharedTexture;
                 const t = document.createElement("canvas");
                 t.width = 2048,
                 t.height = 2048;
@@ -29027,6 +29036,8 @@
                 n.clearRect(0, 0, n.canvas.width, n.canvas.height),
                 n.drawImage(Nv.images.stripe, 0, 0, n.canvas.width, n.canvas.height),
                 i.needsUpdate = !0,
+                i.dispose = function() {},
+                Nv.sharedTexture = i,
                 i
             }
             setOpacity(e) {
@@ -29589,7 +29600,8 @@
             value: .5
         },
         jw.models = null,
-        jw.images = null;
+        jw.images = null,
+        jw.sharedTexture = null;
         const Qw = jw;
         var Kw = i(5959)
           , qw = {};

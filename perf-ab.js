@@ -253,6 +253,7 @@
         radius: state.radius,
         farRadius: track.config && track.config.farRadius,
         packs: state.packs,
+        jumps: state.jumps,
         pending: state.pending,
         sliceMsLast: state.sliceMsLast,
         sliceMsMax: state.sliceMsMax,
@@ -524,7 +525,8 @@
         instancesMax: 0,
         heapMB: heapMB(),
         drawn: null,
-        packsStart: opened ? opened.packs : null
+        packsStart: opened ? opened.packs : null,
+        jumpsStart: opened ? opened.jumps : null
       };
     }
     run.bucket.frames++;
@@ -541,6 +543,7 @@
           t: round((ts - run.firstFrameTs) / 1000, 2),
           ms: round(dt, 2),
           packs: atStall ? atStall.packs : null,
+          jumps: atStall ? atStall.jumps : null,
           pending: atStall ? atStall.pending : null,
           sliceMsLast: atStall ? atStall.sliceMsLast : null,
           drawn: atStall ? atStall.drawn : null
@@ -595,6 +598,11 @@
       packsDelta:
         snapshot && snapshot.packs !== null && b.packsStart !== null
           ? snapshot.packs - b.packsStart
+          : null,
+      jumps: snapshot ? snapshot.jumps : null,
+      jumpsDelta:
+        snapshot && typeof snapshot.jumps === "number" && b.jumpsStart !== null
+          ? snapshot.jumps - b.jumpsStart
           : null,
       pending: snapshot ? snapshot.pending : null,
       sliceMsLast: snapshot ? snapshot.sliceMsLast : null,

@@ -163,6 +163,7 @@
       finalized: false,
       job: null,
       packs: 0,
+      jumps: 0,
       sliceMsLast: 0,
       sliceMsMax: 0,
       settleFrames: 0,
@@ -509,6 +510,9 @@
     // jump emptied the window, and the re-pack must not burst into one frame.
     var jump = Math.max(step * 4, CONFIG.jumpStep);
     var jumped = moved2 >= jump * jump;
+    // Count camera teleports (respawns, resets to the start, jumps) so a perf
+    // run can tie a stall to one. The first pack has no previous position.
+    if (jumped && state.lastPackX !== null) state.jumps += 1;
     if (!moved && state.mode === "windowed") {
       // A sharp turn changes what "ahead" means even without moving.
       if (typeof camera.getWorldDirection === "function") {
@@ -648,6 +652,7 @@
         radius: CONFIG.radius,
         step: CONFIG.repackStep,
         packs: state.packs,
+        jumps: state.jumps,
         pending: state.job ? state.groups.length - state.job.index : 0,
         sliceMsLast: Math.round(state.sliceMsLast * 100) / 100,
         sliceMsMax: Math.round(state.sliceMsMax * 100) / 100,

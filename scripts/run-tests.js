@@ -196,6 +196,23 @@ addTest("The in-game loading bar credits the author", () => {
   );
 });
 
+addTest("The car stripe texture is shared across cars", () => {
+  const source = fs.readFileSync(path.join(repoRoot, "main.bundle.js"), "utf8");
+  ensure(
+    source.includes("if (null != Nv.sharedTexture)"),
+    "createTexture must reuse the stripe texture instead of rebuilding a 2048x2048 one per car"
+  );
+  ensure(
+    source.includes("Nv.sharedTexture = i,") &&
+      source.includes("i.dispose = function() {},"),
+    "the shared stripe texture must outlive the car that built it"
+  );
+  ensure(
+    source.includes("jw.sharedTexture = null;"),
+    "the shared stripe texture cache must be declared on the car class"
+  );
+});
+
 addTest("Repo docs inside shipped directories are not published", () => {
   const buildScript = fs.readFileSync(path.join(repoRoot, "scripts", "build-site.js"), "utf8");
   ensure(
@@ -1010,6 +1027,10 @@ addTest("Track streaming windows instances, restores full views and releases", (
   api.update(jumpEnv, cameraAt(0, 0, 150), true);
   let jump = api.stats(jumpEnv);
   ensure(jump.pending > 0, `a jump must be spread over frames: ${jump.pending}`);
+  ensure(
+    jump.jumps === 1,
+    `a respawn or reset must count as exactly one jump: ${jump.jumps}`
+  );
   const jumpDrawn = () => jumpMeshes.reduce((sum, mesh) => sum + mesh.count, 0);
   ensure(jump.drawn === jumpDrawn(), "drawn must match the groups already switched");
   let jumpFrames = 0;
