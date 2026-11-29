@@ -159,10 +159,10 @@ test("Remote car state rebuilds the wheel transforms 0.5.2 renders", () => {
 
 test("Car colours parse from the 24-hex profile blob", () => {
   assert.deepStrictEqual(remoteCars.parseColors("112233445566778899aabbcc"), {
-    primary: 0x112233,
-    secondary: 0x445566,
-    frame: 0x778899,
-    rims: 0xaabbcc,
+    primary: "#112233",
+    secondary: { r: 0x44 / 255, g: 0x55 / 255, b: 0x66 / 255 },
+    frame: "#778899",
+    rims: "#aabbcc",
   });
   assert.strictEqual(remoteCars.parseColors("not-a-colour"), null);
 });

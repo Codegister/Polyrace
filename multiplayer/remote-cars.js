@@ -68,14 +68,26 @@
     return { x: x / length, y: y / length, z: z / length, w: w / length };
   }
 
-  /** "rrggbb..." (4 colours) -> the shape Car.setColors expects. */
+  /**
+   * "rrggbb..." (4 colours) -> the shape Car.setColors expects.
+   *
+   * The painted materials go through Color.set(), which accepts a CSS hex
+   * string. The stripe is a shader uniform filled from `color.r/g/b`, so it
+   * needs a small component object instead. Neither needs a THREE.Color
+   * handle, which the game does not expose globally.
+   */
   function parseColors(hex) {
     if (typeof hex !== "string" || !/^[0-9a-fA-F]{24}$/.test(hex)) return null;
+    var secondary = hex.slice(6, 12);
     return {
-      primary: parseInt(hex.slice(0, 6), 16),
-      secondary: parseInt(hex.slice(6, 12), 16),
-      frame: parseInt(hex.slice(12, 18), 16),
-      rims: parseInt(hex.slice(18, 24), 16),
+      primary: "#" + hex.slice(0, 6),
+      secondary: {
+        r: parseInt(secondary.slice(0, 2), 16) / 255,
+        g: parseInt(secondary.slice(2, 4), 16) / 255,
+        b: parseInt(secondary.slice(4, 6), 16) / 255,
+      },
+      frame: "#" + hex.slice(12, 18),
+      rims: "#" + hex.slice(18, 24),
     };
   }
 
@@ -154,14 +166,27 @@
 
   function createRenderer() {
     var factory = null;
-    var cars = {}; // hash -> { car, style, prev, next, receivedAt, appliedFrames }
+    var factoryListeners = [];
+    var cars = {}; // hash -> { car, style, styleAt, prev, next, receivedAt }
     var warned = false;
 
     // The bundle calls this from the ghost manager; keep the newest factory
     // (it closes over the current race's renderer, track and environment).
+    // A new race disposes the old cars, so drop them here instead of reusing
+    // a dead mesh for the same player next time.
     if (typeof window !== "undefined") {
       window.PolyTrackNetGhostHook = function (ghostFactory) {
+        if (factory && ghostFactory !== factory) {
+          for (var key in cars) disposeCar(key);
+        }
         factory = ghostFactory;
+        for (var i = 0; i < factoryListeners.length; i++) {
+          try {
+            factoryListeners[i](ghostFactory);
+          } catch (err) {
+            /* a listener must never break race setup */
+          }
+        }
       };
     }
 
@@ -188,10 +213,11 @@
         var entry = {
           car: car,
           style: "",
+          styleAt: 0,
+          styleTriedAt: 0,
           prev: state,
           next: state,
           receivedAt: Date.now(),
-          appliedFrames: -1,
         };
         cars[hash] = entry;
         return entry;
@@ -234,17 +260,31 @@
           continue;
         }
 
-        if (rem.colors && rem.colors !== entry.style) {
-          var parsed = parseColors(rem.colors);
-          if (parsed && entry.car.setColors) {
-            try {
-              entry.car.setColors(parsed);
-              entry.style = rem.colors;
-            } catch (err) {
-              entry.style = rem.colors; // do not retry a rejected style
-            }
-          } else {
+        if (rem.colors) {
+          var changedStyle = rem.colors !== entry.style;
+          if (changedStyle) {
             entry.style = rem.colors;
+            entry.styleAt = now;
+            entry.styleTriedAt = 0;
+          }
+          // The ghost car's body materials can still be building when the
+          // first state arrives, and setColors silently skips missing
+          // materials. Re-apply for a few seconds so a car cannot stay on
+          // its black placeholder just because it spawned early.
+          var retryStyle =
+            entry.styleAt > 0 &&
+            now - entry.styleAt < 5000 &&
+            now - (entry.styleTriedAt || 0) > 200;
+          if ((changedStyle || retryStyle) && entry.car.setColors) {
+            entry.styleTriedAt = now;
+            var parsed = parseColors(rem.colors);
+            if (parsed) {
+              try {
+                entry.car.setColors(parsed);
+              } catch (err) {
+                /* a rejected style must not break the frame */
+              }
+            }
           }
         }
 
@@ -299,6 +339,10 @@
 
     return {
       sync: sync,
+      /** Called whenever a new race screen installs its ghost factory. */
+      onFactory: function (listener) {
+        if (typeof listener === "function") factoryListeners.push(listener);
+      },
       reset: function () {
         for (var key in cars) disposeCar(key);
       },

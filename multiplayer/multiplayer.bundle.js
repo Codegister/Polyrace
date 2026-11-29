@@ -54,10 +54,26 @@
   var carRenderer = window.PolyTrackRemoteCars
     ? window.PolyTrackRemoteCars.createRenderer()
     : null;
+  if (carRenderer && typeof carRenderer.onFactory === "function") {
+    // Fires when the race screen builds its car renderer, i.e. when the
+    // player is actually on the track and ready for the countdown.
+    carRenderer.onFactory(function () {
+      beginRaceCountdown();
+    });
+  }
   var renderLoop = null;
   var status = "idle";
   var statusDetail = "";
   var loop = null;
+
+  // Race countdown: the host waits until every racer's screen is up, then
+  // counts 3-2-1-GO. Input is held until GO so nobody leaves early.
+  var COUNTDOWN_SECONDS = 3;
+  var COUNTDOWN_LIMIT_MS = 90000;
+  var raceToken = 0;
+  var countdown = null;
+  var countdownDoneToken = -1;
+  var earlyReady = {};
 
   // Host dialog choices (only meaningful on the host side).
   var hostSettings = core.normalizeSettings({ mode: "casual", maxPlayers: 8, track: null });
@@ -364,6 +380,16 @@
   /** The room state machine, driven by messages on the data channel. */
   function receiveRoomPayload(from, payload) {
     if (!from || !payload || typeof payload !== "object") return;
+    if (payload.t === "raceReady") {
+      markRaceReady(from);
+      return;
+    }
+    if (payload.t === "raceCountdown") {
+      if (!room.ownsRoom() && from === room.snapshot().hostId) {
+        startRaceCountdown(payload.seconds);
+      }
+      return;
+    }
     if (payload.colors && protocol && from !== selfId) {
       remoteInfo[protocol.playerIdHash(from)] = {
         name: payload.name || "Player",
@@ -569,6 +595,7 @@
     }
     remoteStates = {};
     remoteInfo = {};
+    clearCountdown();
     if (carRenderer) carRenderer.reset();
     if (signaling) {
       try {
@@ -1379,6 +1406,248 @@
     if (buttons.length) buttons[0].click();
   }
 
+  // --------------------------------------------------------------- countdown
+
+  // Movement keys are swallowed while the countdown holds the cars. The game
+  // listens on window; this capture listener is registered first, so
+  // stopImmediatePropagation keeps the physics worker from seeing a key.
+  var COUNTDOWN_KEYS = {
+    ArrowUp: 1,
+    ArrowDown: 1,
+    ArrowLeft: 1,
+    ArrowRight: 1,
+    KeyW: 1,
+    KeyA: 1,
+    KeyS: 1,
+    KeyD: 1,
+    Space: 1,
+    KeyR: 1,
+  };
+
+  function blockCountdownKeys(event) {
+    if (!countdown || !countdown.holding) return;
+    if (COUNTDOWN_KEYS[event.code]) {
+      event.preventDefault();
+      event.stopImmediatePropagation();
+    }
+  }
+
+  function ensureCountdownStyles() {
+    if (document.getElementById("mp-countdown-style")) return;
+    var style = document.createElement("style");
+    style.id = "mp-countdown-style";
+    style.textContent =
+      ".mp-countdown{position:fixed;inset:0;z-index:10000;display:flex;" +
+      "align-items:center;justify-content:center;flex-direction:column;" +
+      "pointer-events:none;color:#fff;font-family:system-ui,-apple-system," +
+      "'Segoe UI',sans-serif;text-shadow:0 6px 28px rgba(0,0,0,.65)}" +
+      ".mp-countdown-number{font-size:clamp(96px,18vw,210px);font-weight:900;" +
+      "line-height:.9;letter-spacing:-.02em;opacity:0}" +
+      ".mp-countdown.is-counting .mp-countdown-number{opacity:1}" +
+      ".mp-countdown.is-go .mp-countdown-number{color:#8dff7a}" +
+      ".mp-countdown.is-counting .mp-countdown-note{display:none}" +
+      ".mp-countdown-note{margin-top:14px;font-size:18px;font-weight:700;" +
+      "letter-spacing:.08em;text-transform:uppercase;opacity:.9}" +
+      ".mp-countdown-pop{animation:mp-countdown-pop .18s ease-out}" +
+      "@keyframes mp-countdown-pop{0%{transform:scale(1.3);opacity:.5}" +
+      "100%{transform:scale(1);opacity:1}}";
+    (document.head || document.documentElement).appendChild(style);
+  }
+
+  /**
+   * Mounts the countdown as soon as a race screen exists. Every client sends
+   * "raceReady"; the host starts 3-2-1 only once all of them are on track, so
+   * a slow-loading guest gets the same start as the host.
+   */
+  function beginRaceCountdown() {
+    if (status !== "joined") return;
+    var snap = room.snapshot();
+    if (snap.phase !== "racing") return;
+    if (countdown && countdown.token === raceToken) return;
+    if (countdownDoneToken === raceToken) return;
+    ensureCountdownStyles();
+    var root = el("div", "mp-countdown");
+    var number = el("div", "mp-countdown-number", String(COUNTDOWN_SECONDS));
+    var note = el("div", "mp-countdown-note", "Waiting for players…");
+    root.appendChild(number);
+    root.appendChild(note);
+    document.body.appendChild(root);
+    countdown = {
+      token: raceToken,
+      stage: "waiting",
+      holding: true,
+      ready: {},
+      root: root,
+      number: number,
+      note: note,
+      startedAt: Date.now(),
+      lastReadyAt: Date.now(),
+      timer: null,
+      waitTimer: null,
+      lastNumber: "",
+      endsAt: 0,
+      goAt: 0,
+    };
+    sendRoom({ t: "raceReady" });
+    countdown.waitTimer = window.setInterval(countdownWaitTick, 500);
+    if (room.ownsRoom()) {
+      countdown.ready[selfId] = true;
+      for (var id in earlyReady) countdown.ready[id] = true;
+      updateCountdownNote();
+      maybeStartCountdown();
+    }
+  }
+
+  function countdownWaitTick() {
+    if (!countdown || countdown.stage !== "waiting") return;
+    if (room.ownsRoom()) {
+      maybeStartCountdown();
+      if (Date.now() - countdown.startedAt > COUNTDOWN_LIMIT_MS) {
+        startHostCountdown();
+      }
+    } else if (Date.now() - countdown.lastReadyAt > 1500) {
+      countdown.lastReadyAt = Date.now();
+      sendRoom({ t: "raceReady" });
+    }
+  }
+
+  function updateCountdownNote() {
+    if (!countdown || !room.ownsRoom()) return;
+    var snap = room.snapshot();
+    var ready = 0;
+    for (var i = 0; i < snap.players.length; i++) {
+      if (countdown.ready[snap.players[i].id]) ready += 1;
+    }
+    countdown.note.textContent =
+      "Waiting for players · " + ready + "/" + snap.players.length;
+  }
+
+  /** A guest announced that its race screen is up. */
+  function markRaceReady(from) {
+    if (!room.ownsRoom() || !from) return;
+    var players = room.snapshot().players;
+    var known = false;
+    for (var i = 0; i < players.length; i++) {
+      if (players[i].id === from) {
+        known = true;
+        break;
+      }
+    }
+    if (!known) return;
+    if (!countdown) {
+      if (countdownDoneToken === raceToken) {
+        var late = peerByPlayerId(from);
+        if (late) sendRoom({ t: "raceCountdown", seconds: 0 }, late);
+      } else {
+        earlyReady[from] = true;
+      }
+      return;
+    }
+    if (countdown.stage === "waiting") {
+      countdown.ready[from] = true;
+      updateCountdownNote();
+      maybeStartCountdown();
+    } else if (countdown.stage === "counting") {
+      var peer = peerByPlayerId(from);
+      if (peer) {
+        sendRoom(
+          {
+            t: "raceCountdown",
+            seconds: Math.max(
+              1,
+              Math.ceil((countdown.endsAt - Date.now()) / 1000)
+            ),
+          },
+          peer
+        );
+      }
+    } else {
+      var finished = peerByPlayerId(from);
+      if (finished) sendRoom({ t: "raceCountdown", seconds: 0 }, finished);
+    }
+  }
+
+  function maybeStartCountdown() {
+    if (!countdown || countdown.stage !== "waiting" || !room.ownsRoom()) {
+      return false;
+    }
+    var players = room.snapshot().players;
+    for (var i = 0; i < players.length; i++) {
+      if (!countdown.ready[players[i].id]) return false;
+    }
+    startHostCountdown();
+    return true;
+  }
+
+  function startHostCountdown() {
+    if (!countdown || countdown.stage !== "waiting" || !room.ownsRoom()) return;
+    countdown.stage = "arming";
+    sendRoom({ t: "raceCountdown", seconds: COUNTDOWN_SECONDS });
+    startRaceCountdown(COUNTDOWN_SECONDS);
+  }
+
+  function startRaceCountdown(seconds) {
+    if (!countdown) return;
+    if (countdown.stage === "counting" || countdown.stage === "go") return;
+    var secs = Number(seconds);
+    if (!isFinite(secs) || secs <= 0) {
+      clearCountdown();
+      return;
+    }
+    secs = Math.max(1, Math.min(10, Math.round(secs)));
+    countdown.stage = "counting";
+    countdown.endsAt = Date.now() + secs * 1000;
+    countdown.holding = true;
+    countdown.lastNumber = "";
+    countdown.root.className = "mp-countdown is-counting";
+    countdown.note.textContent = "";
+    if (countdown.waitTimer !== null) {
+      window.clearInterval(countdown.waitTimer);
+      countdown.waitTimer = null;
+    }
+    countdown.timer = window.setInterval(tickCountdown, 80);
+    tickCountdown();
+  }
+
+  function tickCountdown() {
+    if (!countdown) return;
+    var remaining = countdown.endsAt - Date.now();
+    if (remaining > 0) {
+      var text = String(Math.ceil(remaining / 1000));
+      if (text !== countdown.lastNumber) {
+        countdown.lastNumber = text;
+        countdown.number.textContent = text;
+        countdown.number.classList.remove("mp-countdown-pop");
+        void countdown.number.offsetWidth;
+        countdown.number.classList.add("mp-countdown-pop");
+      }
+      return;
+    }
+    if (countdown.stage !== "go") {
+      countdown.stage = "go";
+      countdown.holding = false;
+      countdown.goAt = Date.now();
+      countdown.number.textContent = "GO!";
+      countdown.root.className = "mp-countdown is-counting is-go";
+      countdown.number.classList.remove("mp-countdown-pop");
+      void countdown.number.offsetWidth;
+      countdown.number.classList.add("mp-countdown-pop");
+      return;
+    }
+    if (Date.now() - countdown.goAt > 900) clearCountdown();
+  }
+
+  function clearCountdown() {
+    if (!countdown) return;
+    if (countdown.timer !== null) window.clearInterval(countdown.timer);
+    if (countdown.waitTimer !== null) window.clearInterval(countdown.waitTimer);
+    if (countdown.root && countdown.root.parentNode) {
+      countdown.root.parentNode.removeChild(countdown.root);
+    }
+    countdownDoneToken = countdown.token;
+    countdown = null;
+  }
+
   /**
    * Sends every player to the host's track by driving the game's own track
    * screen: open the Play menu, then click the matching card. Our capture-phase
@@ -1392,6 +1661,11 @@
 
   function startRaceOnTrack(track) {
     if (!track) return;
+    // A new race gets a fresh countdown; the factory hook mounts it once the
+    // race screen (and its car renderer) is really up.
+    clearCountdown();
+    raceToken += 1;
+    earlyReady = {};
     var play = findMenuPlayTile();
     if (!play) {
       // The player is not on the main menu (garage, results screen, ...).
@@ -1692,6 +1966,8 @@
       // does almost nothing while none of our screens are up.
       scheduleDomPass();
     }, 500);
+    window.addEventListener("keydown", blockCountdownKeys, true);
+    window.addEventListener("keyup", blockCountdownKeys, true);
     document.addEventListener("keydown", function (event) {
       if (event.key === "Escape" && overlay) closeOverlay();
     });
