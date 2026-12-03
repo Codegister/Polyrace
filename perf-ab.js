@@ -135,7 +135,8 @@
       return run ? summarize() : null;
     },
     _percentile: percentile,
-    _summarize: summarizeDurations
+    _summarize: summarizeDurations,
+    _smallTrack: smallTrack
   };
 
   if (!enabled) return;
@@ -254,6 +255,11 @@
         farRadius: track.config && track.config.farRadius,
         packs: state.packs,
         jumps: state.jumps,
+        writes: state.writes,
+        uploaded: state.uploaded,
+        entered: state.entered,
+        left: state.left,
+        bounds: state.bounds || null,
         pending: state.pending,
         sliceMsLast: state.sliceMsLast,
         sliceMsMax: state.sliceMsMax,
@@ -388,18 +394,36 @@
     var track = global.PolyTrackTrack;
     if (!track || !track.config) return null;
     var limit = track.config.minInstances || 3000;
-    var snapshot = run.streaming || statsSnapshot();
+    var minSpan = track.config.minSpan || 0;
+    var snapshot = (run && run.streaming) || statsSnapshot();
     if (!snapshot || !isFinite(snapshot.instances) || snapshot.instances <= 0) {
       return null;
     }
-    if (snapshot.instances >= limit) return null;
-    return (
-      "streaming never engaged: this track has " +
-      snapshot.instances +
-      " parts (needs " +
-      limit +
-      "), so run B measured no windowing"
-    );
+    if (snapshot.instances < limit) {
+      return (
+        "streaming never engaged: this track has " +
+        snapshot.instances +
+        " parts (needs " +
+        limit +
+        "), so run B measured no windowing"
+      );
+    }
+    // The layer also leaves a compact track whole, however many parts it has.
+    var b = snapshot.bounds;
+    var span =
+      b && b.min && b.max
+        ? Math.max(b.max.x - b.min.x, b.max.z - b.min.z)
+        : null;
+    if (minSpan > 0 && span !== null && isFinite(span) && span < minSpan) {
+      return (
+        "streaming never engaged: this track is only " +
+        Math.round(span) +
+        " units across (needs " +
+        minSpan +
+        "), so run B measured no windowing"
+      );
+    }
+    return null;
   }
 
   function summarize() {
@@ -544,6 +568,7 @@
           ms: round(dt, 2),
           packs: atStall ? atStall.packs : null,
           jumps: atStall ? atStall.jumps : null,
+          writes: atStall ? atStall.writes : null,
           pending: atStall ? atStall.pending : null,
           sliceMsLast: atStall ? atStall.sliceMsLast : null,
           drawn: atStall ? atStall.drawn : null

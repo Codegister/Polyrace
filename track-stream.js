@@ -10,27 +10,39 @@
  * heats up and throttles.
  *
  * This layer windows those instanced meshes instead of splitting them into
- * more meshes. Every frame it checks how far the camera has moved; when it has
- * moved far enough it rewrites each mesh's instance table so that only parts
- * inside a radius around the camera are in the drawn range, then sets
- * `mesh.count` to that number and uploads only that prefix of the buffer. The
- * draw-call count stays exactly what the game had (one per part type/colour),
- * while the vertex and shadow work falls to the parts the player can actually
- * be near. Because the instances are only re-packed every REPACK_STEP units,
- * the CPU cost is a short, bounded burst instead of extra work every frame.
+ * more meshes. It keeps, for each part type/colour mesh, the set of parts that
+ * are currently loaded. While it stays in view a part is loaded once: when it
+ * first comes into view. It stays in the draw range while it remains in view,
+ * and it is forgotten once the car has passed it, so the track is read
+ * forwards and nothing already loaded is loaded again.
  *
- * The window is pushed forward along the camera direction (LOAD_AHEAD), so the
- * road ahead is kept before the player reaches it, and parts more than
- * BEHIND_DISTANCE behind the camera are dropped. Outside the near radius, parts
- * still count as visible out to FAR_RADIUS when they are inside a cone a little
- * wider than the camera's horizontal FOV: that keeps the long view down the
- * track (an arch, a straight, distant scenery) that a plain radius would cut
- * off. Everything is rebuilt from the track's own part list, which the game
- * already keeps in memory, so this layer allocates no second copy of the track.
+ * Which parts are in view:
+ *   - anything inside a small bubble in front of the camera (radius), which
+ *     keeps the immediate surroundings - the road under the car, a nearby
+ *     barrier - from popping out;
+ *   - anything further away (up to farRadius) that falls inside a cone around
+ *     the camera's view direction, a little wider than the screen's field of
+ *     view. The cone only extends forwards: a part behind the camera plane is
+ *     never loaded, so a compact track that loops back on itself does not keep
+ *     its whole map loaded just because it is close in a straight line.
  *
- * The shadow copy the game makes for track shadows shares the base mesh's
- * instance buffer (and its own duplicate buffer is dropped), so the window
- * costs nothing extra there.
+ * Never loading a part twice is what keeps a re-pack cheap. When the camera
+ * moves, the loaded set changes only at its edges: parts that the car has
+ * passed are dropped and the parts that have just come into view are added.
+ * Only those instances are copied into the mesh's buffer. A part that was
+ * already loaded is not copied again; the one exception is the part moved
+ * down to fill a freed slot. Changed slots are sent to the GPU in merged
+ * upload ranges, so a few unchanged parts between two changed ones ride
+ * along. The buffer is kept as a dense prefix (`mesh.count`), so the draw
+ * range never points at stale data. When the view
+ * changes wholesale - the first pack of a race, a respawn, a reset to the
+ * start, a jump - the group is rebuilt from scratch instead, in one upload.
+ *
+ * The draw-call count stays exactly what the game had (one per part
+ * type/colour), while the vertex and shadow work falls to the parts in front
+ * of the player. The shadow copy the game makes for track shadows shares the
+ * base mesh's instance buffer (and its own duplicate buffer is dropped), so
+ * the window costs nothing extra there.
  *
  * Safety:
  *   - small tracks (under MIN_INSTANCES parts, or shorter than MIN_SPAN) are
@@ -45,54 +57,66 @@
  *
  * Tuning / verifying from the browser console:
  *   PolyTrackTrack.config                 live knobs
- *   PolyTrackTrack.stats()                mode, instances, drawn, draws
+ *   PolyTrackTrack.stats()      mode, drawn, writes, uploaded, entered, left
  *   PolyTrackTrack.setEnabled(false)      restore the whole track
  *   ?trackstream=off / ?trackstream=debug in the URL
  */
 (function (global) {
   "use strict";
 
+  var SLOT =
+    typeof Symbol === "function"
+      ? Symbol("polytrackStreamSlot")
+      : "__polytrackStreamSlot";
+
   var CONFIG = {
     enabled: true,
-    // Parts within this distance of the window centre are drawn.
-    radius: 300,
-    // Beyond that circle, parts are still drawn out to this distance when they
-    // are inside the camera's view cone, so distant track and scenery that is
-    // actually on screen (through an arch, down a straight) does not pop out.
+    // Bubble in front of the camera. Parts inside it are always loaded; this
+    // keeps the immediate surroundings (road under the car, nearby barriers)
+    // from popping when the cone happens to point away from them. Nothing
+    // behind the camera plane is ever in it.
+    radius: 140,
+    // How far in front of the camera parts are loaded. Beyond this, even a
+    // part straight down the track is not drawn.
     farRadius: 450,
-    // How much wider than the camera's horizontal half-FOV the far cone is.
+    // How much wider than the screen's corner half-angle the forward cone is.
     farMargin: 1.2,
-    // Push the window centre this fraction of radius along the camera's
-    // forward direction, so the road ahead is packed before it is reached.
-    lookAhead: 0.35,
-    // Parts further than this behind the camera plane are dropped.
-    behindDistance: 60,
     // Re-pack once the camera has moved this many units (or turned sharply).
     repackStep: 64,
     // A single-frame move this long is a respawn, a race restart or a jump,
-    // not driving: the whole window becomes invalid at once, and on a real
-    // device the re-pack lands in the same frame as the game's own reset work.
+    // not driving: the loaded set is rebuilt, and on a real device that must
+    // not land in one frame on top of the game's own reset work.
     jumpStep: 320,
-    // After such a jump the re-pack is spread with this budget first, so the
-    // burst does not stack on top of the reset, then finishes at the normal
-    // uploadBytesPerFrame. 0 keeps the normal budget.
+    // After such a jump the re-pack is spread with this budget first, then
+    // finishes at the normal uploadBytesPerFrame. 0 keeps the normal budget.
     jumpBytesPerFrame: 64 * 1024,
     // How many frames keep that smaller budget after a jump.
     jumpSettleFrames: 6,
-    // A re-pack replaces every drawn instance table, which used to mean one
-    // multi-megabyte upload in a single frame (the hitch felt at some points).
-    // Spread it over frames: each frame re-packs groups until it has queued
-    // about this many bytes. 0 sends the whole window in one frame.
+    // Per-frame re-pack budget. A normal re-pack only rewrites the instances
+    // that entered or left the loaded set, never the whole window. Writing an
+    // instance costs 64 bytes here and examining a part costs 8, so a track
+    // with many parts is spread over frames even when few instances change.
+    // A rebuild after a jump or the first pack of a race uses the same cap.
     uploadBytesPerFrame: 256 * 1024,
+    // Changed slots closer than this many instances apart are merged into one
+    // upload range: padding a few unchanged slots is cheaper than another GPU
+    // call.
+    rangeGap: 8,
+    // Above this many fragmented ranges, one span is uploaded instead.
+    maxUploadRanges: 8,
     // Tracks with fewer instances than this are left untouched.
     minInstances: 3000,
     // Tracks whose horizontal extent is below this are left untouched too.
-    minSpan: 700,
+    // Kept low: a compact track is exactly where an ahead-only window helps.
+    minSpan: 250,
     // How far outside the track's horizontal (x/z) bounds the camera may be
     // before the full track is restored. Height is deliberately ignored: a
     // jump lifts the camera above every part, and restoring the whole track
     // there would upload all of it just before the window is needed again.
     boundsMargin: 24,
+    // Cosine of the angle the camera may turn before a re-pack is forced even
+    // without moving: the forward cone has changed, so the loaded set has too.
+    turnDot: 0.6,
     // Only window instances while the game's race HUD is on screen.
     requireRaceHud: true,
     debug: false
@@ -164,6 +188,10 @@
       job: null,
       packs: 0,
       jumps: 0,
+      writes: 0,
+      uploaded: 0,
+      entered: 0,
+      left: 0,
       sliceMsLast: 0,
       sliceMsMax: 0,
       settleFrames: 0,
@@ -261,12 +289,79 @@
     if (group.shadow) group.shadow.count = count;
   }
 
-  function upload(state, group, count) {
+  // Send only the given instance-table slices to the GPU. `start` and `count`
+  // are in instances; three.js wants them in floats. The uploaded total counts
+  // the padded slots as well, so a perf run can compare it with `writes` (the
+  // slots actually copied) and see what the merged ranges cost.
+  function uploadRanges(state, group, ranges) {
     var attribute = group.mesh.instanceMatrix;
-    if (!attribute) return;
+    if (!attribute || !ranges.length) return;
     attribute.clearUpdateRanges();
-    if (count > 0) attribute.addUpdateRange(0, count * 16);
+    var total = 0;
+    for (var i = 0; i < ranges.length; i++) {
+      attribute.addUpdateRange(ranges[i].start * 16, ranges[i].count * 16);
+      total += ranges[i].count;
+    }
     attribute.needsUpdate = true;
+    state.uploaded += total;
+  }
+
+  // Turn changed slot indices plus the appended tail into as few contiguous
+  // upload ranges as possible. Adjacent (or nearly adjacent) slots are merged;
+  // if the result is still too fragmented, a single span is sent instead, so
+  // one re-pack can never turn into hundreds of tiny GPU calls.
+  function buildRanges(slots, appendStart, count) {
+    var ranges = [];
+    slots.sort(function (a, b) {
+      return a - b;
+    });
+    var gap = Math.max(0, CONFIG.rangeGap | 0);
+    var i = 0;
+    while (i < slots.length) {
+      var start = slots[i];
+      var end = start + 1;
+      i += 1;
+      while (i < slots.length && slots[i] <= end + gap) {
+        if (slots[i] + 1 > end) end = slots[i] + 1;
+        i += 1;
+      }
+      ranges.push({ start: start, count: end - start });
+    }
+    if (count > appendStart) {
+      var last = ranges[ranges.length - 1];
+      if (last && last.start + last.count + gap >= appendStart) {
+        var merged = Math.max(last.start + last.count, count);
+        last.count = merged - last.start;
+      } else {
+        ranges.push({ start: appendStart, count: count - appendStart });
+      }
+    }
+    var max = Math.max(1, CONFIG.maxUploadRanges | 0);
+    if (ranges.length > max) {
+      var lo = ranges[0].start;
+      var hi = ranges[0].start + ranges[0].count;
+      for (var r = 1; r < ranges.length; r++) {
+        if (ranges[r].start < lo) lo = ranges[r].start;
+        if (ranges[r].start + ranges[r].count > hi) {
+          hi = ranges[r].start + ranges[r].count;
+        }
+      }
+      return [{ start: lo, count: hi - lo }];
+    }
+    return ranges;
+  }
+
+  // Make the whole part list the loaded set again, in its original order.
+  // Used when a track is registered and when the full table is restored.
+  function loadAll(group) {
+    var parts = group.parts;
+    var loaded = group.loaded;
+    loaded.length = parts.length;
+    for (var i = 0; i < parts.length; i++) {
+      parts[i][SLOT] = i;
+      loaded[i] = parts[i];
+    }
+    group.count = parts.length;
   }
 
   function restoreAll(state, reason) {
@@ -277,13 +372,16 @@
       var group = state.groups[g];
       var parts = group.parts;
       var draw = group.mesh.instanceMatrix.array;
+      loadAll(group);
       for (var i = 0; i < parts.length; i++) {
         var e = partElements(parts[i]);
-        if (!e) continue;
-        draw.set(e, i * 16);
+        if (e) draw.set(e, i * 16);
       }
+      // A restore copies (and uploads) the whole table, so it counts as
+      // writes too; otherwise uploaded - writes would overstate padding.
+      state.writes += parts.length;
       setCount(state, group, parts.length);
-      upload(state, group, parts.length);
+      uploadRanges(state, group, [{ start: 0, count: parts.length }]);
       drawn += parts.length;
     }
     state.mode = "originals";
@@ -293,6 +391,25 @@
     log("whole track restored", reason || "", drawn, "instances");
   }
 
+  // The window: a small bubble in front of the camera, plus a forward cone.
+  // A part behind the camera plane is never in it, so a compact track is not
+  // loaded back to front just because its far side is physically close.
+  function wantsPart(part, p) {
+    var e = part.matrix && part.matrix.elements;
+    if (!e) return false;
+    var dx = e[12] - p.x;
+    var dy = e[13] - p.y;
+    var dz = e[14] - p.z;
+    var distance2 = dx * dx + dy * dy + dz * dz;
+    if (!(distance2 === distance2)) return false;
+    if (distance2 > p.farRadius2) return false;
+    // Nothing behind the camera plane, ever: a compact track must not keep
+    // the parts the car has already passed loaded just because they are near.
+    var dot = dx * p.forwardX + dy * p.forwardY + dz * p.forwardZ;
+    if (dot <= 0) return false;
+    return distance2 <= p.radius2 || dot * dot >= p.cosFar2 * distance2;
+  }
+
   // Freeze the camera state a re-pack works from, so a pack spread over
   // several frames stays consistent while the camera keeps moving.
   function packParams(state, camera) {
@@ -300,99 +417,162 @@
     if (!position) return null;
     var radius = Math.max(1, CONFIG.radius);
     var farRadius = Math.max(radius, CONFIG.farRadius);
-    // Horizontal half-FOV, widened a little so turning inside a repack step
-    // does not uncover culled geometry at the screen edge.
-    var halfFov = Math.PI / 3;
-    if (
-      isNumber(camera.fov) &&
-      camera.fov > 0 &&
-      isNumber(camera.aspect) &&
-      camera.aspect > 0
-    ) {
-      halfFov = Math.atan(
-        Math.tan((camera.fov * Math.PI) / 360) * camera.aspect
-      );
+    // Cover the whole frustum, corners included, then widen a little so a
+    // turn inside a re-pack step does not uncover geometry at the screen
+    // edge. The corner angle is the largest angle from the view axis.
+    var vertical = Math.PI / 3;
+    if (isNumber(camera.fov) && camera.fov > 0) {
+      vertical = (camera.fov * Math.PI) / 360;
     }
-    var farAngle = Math.max(0.35, Math.min(1.45, halfFov * CONFIG.farMargin));
+    var tanVertical = Math.tan(vertical);
+    var tanHorizontal = tanVertical;
+    if (isNumber(camera.aspect) && camera.aspect > 0) {
+      tanHorizontal = tanVertical * camera.aspect;
+    }
+    var corner = Math.atan(
+      Math.sqrt(
+        tanVertical * tanVertical + tanHorizontal * tanHorizontal
+      )
+    );
+    var halfAngle = corner * CONFIG.farMargin;
+    halfAngle = Math.max(0.35, Math.min(1.5, halfAngle));
     var forwardX = 0;
-    var forwardZ = 0;
+    var forwardY = 0;
+    var forwardZ = -1;
     if (typeof camera.getWorldDirection === "function") {
       var forward = state.forward || (state.forward = position.clone());
       camera.getWorldDirection(forward);
-      var length = Math.sqrt(forward.x * forward.x + forward.z * forward.z);
-      if (length > 0.0001) {
-        forwardX = forward.x / length;
-        forwardZ = forward.z / length;
+      if (
+        isNumber(forward.x) &&
+        isNumber(forward.y) &&
+        isNumber(forward.z)
+      ) {
+        var forwardLength = Math.sqrt(
+          forward.x * forward.x +
+            forward.y * forward.y +
+            forward.z * forward.z
+        );
+        if (forwardLength > 0.0001) {
+          forwardX = forward.x / forwardLength;
+          forwardY = forward.y / forwardLength;
+          forwardZ = forward.z / forwardLength;
+        }
       }
     }
-    if (forwardX === 0 && forwardZ === 0) {
-      forwardX = 0;
-      forwardZ = -1;
-    }
-    var shift = radius * CONFIG.lookAhead;
     return {
-      positionX: position.x,
-      positionZ: position.z,
-      cx: position.x + forwardX * shift,
-      cy: position.y,
-      cz: position.z + forwardZ * shift,
+      x: position.x,
+      y: position.y,
+      z: position.z,
+      forwardX: forwardX,
+      forwardY: forwardY,
+      forwardZ: forwardZ,
       radius2: radius * radius,
       farRadius2: farRadius * farRadius,
-      cosFar: Math.cos(farAngle),
-      forwardX: forwardX,
-      forwardZ: forwardZ,
-      behind: CONFIG.behindDistance
+      cosFar2: Math.cos(halfAngle) * Math.cos(halfAngle)
     };
   }
 
-  // Re-pack one part group against a frozen camera snapshot. Returns the number
-  // of instances left in its draw range; count and upload always move together,
-  // so a drawn range never points at data the GPU has not received.
-  function packGroup(state, group, p) {
+  // Re-pack one part group against a frozen camera snapshot. Returns the
+  // number of instance slots written, used to spread the work over frames.
+  //
+  // `rebuild` throws the loaded set away and reloads from the part list (the
+  // first pack, a respawn, a teleport). Otherwise the set slides: parts that
+  // left the view are dropped, parts that entered it are appended, and only
+  // those slots are copied and uploaded.
+  function packGroup(state, group, p, rebuild) {
     var parts = group.parts;
     var draw = group.mesh.instanceMatrix.array;
-    // whole group out of range: no per-instance work at all
+    var loaded = group.loaded;
+    var n = group.count;
+    var wrote = 0;
+    var i;
+    var part;
+    var e;
+
     if (
+      !rebuild &&
       group.box &&
       group.box.minX !== Infinity &&
-      distanceSqToBox(group.box, p.cx, p.cy, p.cz) > p.farRadius2
+      distanceSqToBox(group.box, p.x, p.y, p.z) > p.farRadius2
     ) {
-      setCount(state, group, 0);
+      // The whole group is out of reach: forget its loaded set.
+      if (n > 0) {
+        for (i = 0; i < n; i++) loaded[i][SLOT] = -1;
+        loaded.length = 0;
+        group.count = 0;
+        setCount(state, group, 0);
+      }
       return 0;
     }
-    var write = 0;
-    for (var i = 0; i < parts.length; i++) {
-      var e = partElements(parts[i]);
-      if (!e) continue;
-      var x = e[12];
-      var y = e[13];
-      var z = e[14];
-      var dx = x - p.cx;
-      var dy = y - p.cy;
-      var dz = z - p.cz;
-      var distance2 = dx * dx + dy * dy + dz * dz;
-      if (distance2 > p.farRadius2) continue;
-      if (distance2 > p.radius2) {
-        // Outside the near circle: keep only what is inside the forward
-        // cone, so the distance the player can see is still drawn.
-        var hx = x - p.positionX;
-        var hz = z - p.positionZ;
-        var hLength = Math.sqrt(hx * hx + hz * hz);
-        if (hLength < 0.001) continue;
-        if ((hx * p.forwardX + hz * p.forwardZ) / hLength < p.cosFar) continue;
+
+    if (rebuild) {
+      for (i = 0; i < parts.length; i++) parts[i][SLOT] = -1;
+      loaded.length = 0;
+      n = 0;
+      for (i = 0; i < parts.length; i++) {
+        part = parts[i];
+        e = partElements(part);
+        if (!e || !wantsPart(part, p)) continue;
+        draw.set(e, n * 16);
+        loaded[n] = part;
+        part[SLOT] = n;
+        n += 1;
       }
-      if (p.behind > 0) {
-        // Horizontal distance behind the camera plane.
-        var back =
-          (x - p.positionX) * p.forwardX + (z - p.positionZ) * p.forwardZ;
-        if (back < -p.behind) continue;
-      }
-      draw.set(e, write * 16);
-      write += 1;
+      group.count = n;
+      setCount(state, group, n);
+      if (n > 0) uploadRanges(state, group, [{ start: 0, count: n }]);
+      state.writes += n;
+      return n;
     }
-    setCount(state, group, write);
-    if (write > 0) upload(state, group, write);
-    return write;
+
+    // Drop the parts the car has passed. A freed slot is filled from the end
+    // of the loaded set, so the prefix stays dense; that filler is the only
+    // instance ever copied twice.
+    var slots = [];
+    var removed = 0;
+    for (i = n - 1; i >= 0; i--) {
+      if (i >= n) continue;
+      part = loaded[i];
+      if (wantsPart(part, p)) continue;
+      var last = loaded[n - 1];
+      if (last !== part) {
+        loaded[i] = last;
+        last[SLOT] = i;
+        draw.set(last.matrix.elements, i * 16);
+        slots.push(i);
+        wrote += 1;
+      }
+      part[SLOT] = -1;
+      loaded.pop();
+      n -= 1;
+      removed += 1;
+    }
+    var beforeAppend = n;
+    state.left += removed;
+
+    // Append the parts that have just come into view. Each one is loaded once:
+    // if it is still in view at the next re-pack it is left untouched.
+    var appended = 0;
+    for (i = 0; i < parts.length; i++) {
+      part = parts[i];
+      if (part[SLOT] >= 0) continue;
+      e = partElements(part);
+      if (!e || !wantsPart(part, p)) continue;
+      draw.set(e, n * 16);
+      loaded[n] = part;
+      part[SLOT] = n;
+      n += 1;
+      appended += 1;
+      wrote += 1;
+    }
+    state.entered += appended;
+    group.count = n;
+    setCount(state, group, n);
+    if (removed > 0 || appended > 0) {
+      uploadRanges(state, group, buildRanges(slots, beforeAppend, n));
+    }
+    state.writes += wrote;
+    return wrote;
   }
 
   // Per-frame re-pack budget: the normal one, cut to the settle budget while a
@@ -406,7 +586,7 @@
     return budget;
   }
 
-  function beginPack(state, camera, spread) {
+  function beginPack(state, camera, spread, rebuild) {
     var p = packParams(state, camera);
     if (!p) return;
     state.packs += 1;
@@ -416,19 +596,27 @@
     }
     state.drawn = drawn;
     state.mode = "windowed";
-    state.job = { p: p, index: 0 };
-    state.lastPackX = p.positionX;
-    state.lastPackZ = p.positionZ;
-    state.lastForwardX = p.forwardX;
-    state.lastForwardZ = p.forwardZ;
+    state.job = { p: p, index: 0, rebuild: rebuild === true };
+    state.lastPackX = p.x;
+    state.lastPackZ = p.z;
+    // Store the horizontal heading: the turn check compares headings, and a
+    // steeply pitched camera would otherwise shrink the 3D dot and force a
+    // re-pack on every idle frame.
+    var heading = Math.sqrt(
+      p.forwardX * p.forwardX + p.forwardZ * p.forwardZ
+    );
+    if (heading > 0.0001) {
+      state.lastForwardX = p.forwardX / heading;
+      state.lastForwardZ = p.forwardZ / heading;
+    }
     state.lastPackCamera = camera;
     pump(state, spread ? budgetFor(state) : Infinity);
   }
 
-  // Apply the pending re-pack a few groups at a time, so a long track never
-  // replaces its whole instance window (and uploads several megabytes) in a
-  // single frame. Each group switches atomically from its old window to the
-  // new one, so intermediate frames always draw uploaded geometry.
+  // Apply the pending re-pack a few groups at a time, so a rebuild (a race
+  // start, a reset to the start) never replaces every mesh in one frame.
+  // Each group switches atomically from its old window to the new one, so
+  // intermediate frames always draw uploaded geometry.
   function pump(state, budgetBytes) {
     var job = state.job;
     if (!job) return;
@@ -438,11 +626,14 @@
     var groups = state.groups;
     while (job.index < groups.length) {
       var group = groups[job.index];
-      var before = group.mesh.count;
-      var write = packGroup(state, group, p);
-      state.drawn += write - before;
+      var before = group.count;
+      var wrote = packGroup(state, group, p, job.rebuild);
+      state.drawn += group.count - before;
       job.index += 1;
-      spent += write * 64;
+      // Uploading costs bytes; examining a group's parts costs time too, and
+      // on a long track the scan is the larger part of a frame. Charge both so
+      // one frame never walks the whole part list.
+      spent += wrote * 64 + group.parts.length * 8;
       if (spent >= budgetBytes) break;
     }
     var slice = now() - started;
@@ -514,9 +705,10 @@
     // run can tie a stall to one. The first pack has no previous position.
     if (jumped && state.lastPackX !== null) state.jumps += 1;
     if (!moved && state.mode === "windowed") {
-      // A sharp turn changes what "ahead" means even without moving.
+      // A sharp turn changes which way "ahead" points even without moving.
       if (typeof camera.getWorldDirection === "function") {
-        var forward = position.clone();
+        var forward =
+          state.turnForward || (state.turnForward = position.clone());
         camera.getWorldDirection(forward);
         var length = Math.sqrt(
           forward.x * forward.x + forward.z * forward.z
@@ -525,11 +717,13 @@
           var dot =
             (forward.x / length) * state.lastForwardX +
             (forward.z / length) * state.lastForwardZ;
-          if (dot < 0.4) moved = true;
+          if (dot < CONFIG.turnDot) moved = true;
         }
       }
     }
-    var spreading = spread === true && state.mode === "windowed";
+    // The frame ticker always spreads, including the first pack of a race:
+    // that pack scans every part, which is the largest single slice there is.
+    var spreading = spread === true;
     // A re-pack already under way keeps going: it was frozen a moment ago, and
     // restarting it would scan every group again from the first one. Only a
     // jump makes its frozen window useless.
@@ -541,7 +735,12 @@
       if (jumped && CONFIG.jumpSettleFrames > 0) {
         state.settleFrames = CONFIG.jumpSettleFrames;
       }
-      beginPack(state, camera, spreading);
+      beginPack(
+        state,
+        camera,
+        spreading,
+        jumped || state.mode !== "windowed"
+      );
     } else {
       pump(state, spreading ? budgetFor(state) : Infinity);
     }
@@ -564,8 +763,11 @@
         mesh: mesh,
         shadow: shadow || null,
         parts: parts,
-        box: null
+        box: null,
+        count: 0,
+        loaded: []
       };
+      loadAll(group);
       env.scene.add(mesh);
       if (shadow) env.scene.add(shadow);
       state.groups.push(group);
@@ -590,6 +792,18 @@
       } catch (cleanupError) {
         /* best effort */
       }
+      // Drop the group, and the state itself if this was its first group: a
+      // half-registered track must not show up in stats or in a perf run.
+      if (state) {
+        var at = state.groups.indexOf(group);
+        if (at !== -1) state.groups.splice(at, 1);
+        if (!state.groups.length) {
+          state.disposed = true;
+          states.delete(env);
+          var stateAt = allStates.indexOf(state);
+          if (stateAt !== -1) allStates.splice(stateAt, 1);
+        }
+      }
       log("could not register track", err);
       return false;
     }
@@ -613,7 +827,8 @@
     startTicker();
     log("track eligible for streaming", state.total, "instances");
     var camera = cameraOf(state);
-    if (camera) updateState(state, camera, false);
+    // Spread this first pack: it scans the whole part list.
+    if (camera) updateState(state, camera, true);
   }
 
   function release(env) {
@@ -650,9 +865,14 @@
         draws: state.draws,
         groups: state.groups.length,
         radius: CONFIG.radius,
+        farRadius: CONFIG.farRadius,
         step: CONFIG.repackStep,
         packs: state.packs,
         jumps: state.jumps,
+        writes: state.writes,
+        uploaded: state.uploaded,
+        entered: state.entered,
+        left: state.left,
         pending: state.job ? state.groups.length - state.job.index : 0,
         sliceMsLast: Math.round(state.sliceMsLast * 100) / 100,
         sliceMsMax: Math.round(state.sliceMsMax * 100) / 100,
@@ -691,7 +911,7 @@
   readUrlFlags();
 
   global.PolyTrackTrack = {
-    version: 2,
+    version: 3,
     config: CONFIG,
     register: register,
     release: release,

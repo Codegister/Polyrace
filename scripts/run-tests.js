@@ -692,6 +692,51 @@ addTest("Track streaming hooks are installed in the game bundle", () => {
   );
 });
 
+addTest("Track streaming covers solo and multiplayer races", () => {
+  const mp = fs.readFileSync(
+    path.join(repoRoot, "multiplayer", "multiplayer.bundle.js"),
+    "utf8"
+  );
+  // A multiplayer race starts the track through the game's own track screen
+  // and handler, so the game builds and renders it exactly like a solo race.
+  ensure(
+    mp.includes("startRaceOnTrack") && mp.includes(".track-selection"),
+    "multiplayer must start the host's track through the game's track screen"
+  );
+  ensure(
+    mp.includes('the game\'s real "start this track"'),
+    "multiplayer must run the game's own track start handler"
+  );
+  // Building its own track meshes or hiding the race HUD would bypass the
+  // streaming window, so neither may appear in the multiplayer layer.
+  ensure(
+    !mp.includes("InstancedMesh"),
+    "multiplayer must not build its own track meshes"
+  );
+  ensure(
+    !/["']\.(timer|speedometer|checkpoint-speed)\b/.test(mp),
+    "multiplayer must not hide the race HUD that gates streaming"
+  );
+  // Remote cars ride the game's own ghost-car factory and scene, so they add
+  // no second renderer the track window would not cover.
+  const remote = fs.readFileSync(
+    path.join(repoRoot, "multiplayer", "remote-cars.js"),
+    "utf8"
+  );
+  ensure(
+    remote.includes("PolyTrackNetGhostHook") &&
+      !/\b(scene|InstancedMesh)\b/.test(remote),
+    "remote cars must use the game's ghost factory, not their own scene"
+  );
+  // Both bundles share the page, and streaming must load before either.
+  const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
+  ensure(
+    html.indexOf("./track-stream.js") <
+      html.indexOf("./multiplayer/multiplayer.bundle.js"),
+    "track-stream.js must load before the multiplayer layer"
+  );
+});
+
 addTest("Perf A/B harness is shipped, opt-in and loaded before the game", () => {
   const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
   ensure(html.includes('src="./perf-ab.js"'), "index.html must load perf-ab.js");
@@ -716,6 +761,13 @@ addTest("Perf A/B harness is shipped, opt-in and loaded before the game", () => 
   ensure(
     src.includes("packsDelta") && src.includes("longFrames"),
     "buckets must record re-pack counters and the worst frames"
+  );
+  ensure(
+    src.includes("writes") &&
+      src.includes("uploaded") &&
+      src.includes("entered") &&
+      src.includes("left"),
+    "the snapshot must record how much track was ever uploaded"
   );
   ensure(
     src.includes("smallTrack") && src.includes("streaming never engaged"),
@@ -778,39 +830,48 @@ addTest("Perf A/B metrics are computed correctly and require no DOM", () => {
   vm.runInNewContext(src, governed);
   const meta = JSON.parse(governed.PolyTrackPerfAB.exportJSON()).meta;
   ensure(meta.devicePixelRatio === 2, `native devicePixelRatio: ${meta.devicePixelRatio}`);
+
+  // A compact track is left whole however many parts it has, so a run on it
+  // measured no windowing and must be marked invalid too.
+  const compact = {
+    location: { search: "?perfab=1" },
+    PolyTrackTrack: {
+      config: { minInstances: 3000, minSpan: 250 },
+      stats: () => [
+        {
+          instances: 5000,
+          drawn: 5000,
+          bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 120, y: 0, z: 120 } }
+        }
+      ]
+    }
+  };
+  compact.window = compact;
+  vm.runInNewContext(src, compact);
+  const compactApi = compact.PolyTrackPerfAB;
+  ensure(
+    compactApi && typeof compactApi._smallTrack === "function",
+    "the harness must expose its validity guard"
+  );
+  ensure(
+    /units across/.test(compactApi._smallTrack() || ""),
+    `a compact track must invalidate run B: ${compactApi._smallTrack()}`
+  );
+  compact.PolyTrackTrack.stats = () => [
+    {
+      instances: 5000,
+      bounds: { min: { x: 0, y: 0, z: 0 }, max: { x: 3000, y: 0, z: 3000 } }
+    }
+  ];
+  ensure(compactApi._smallTrack() === null, "a large track must stay valid");
 });
 
-addTest("Track streaming windows instances, restores full views and releases", () => {
+function streamFixture() {
   const src = fs.readFileSync(path.join(repoRoot, "track-stream.js"), "utf8");
   const sandbox = {};
   sandbox.window = sandbox;
   sandbox.requestAnimationFrame = function () {};
-  sandbox.setInterval = function () {};
   vm.runInNewContext(src, sandbox);
-  const api = sandbox.PolyTrackTrack;
-  ensure(api && typeof api.register === "function", "track-stream.js must expose the API");
-  ensure(api.version === 2, `API version: ${api.version}`);
-  ensure(api.config.radius > 0, "a streaming radius is required");
-  ensure(
-    api.config.farRadius >= api.config.radius,
-    "the far cone must reach at least as far as the near radius"
-  );
-  ensure(api.config.farMargin >= 1, "the far cone must not be narrower than the view");
-  ensure(api.config.repackStep > 0, "a repack step is required");
-  ensure(api.config.behindDistance < api.config.radius, "behind distance must be small");
-  ensure(
-    api.config.jumpStep > api.config.repackStep,
-    "a jump must be longer than a re-pack step"
-  );
-  ensure(
-    api.config.jumpBytesPerFrame > 0 &&
-      api.config.jumpBytesPerFrame <= api.config.uploadBytesPerFrame,
-    "the settle budget must not exceed the normal per-frame budget"
-  );
-  ensure(api.config.jumpSettleFrames > 0, "a jump must settle over some frames");
-  ensure(api.config.minInstances > 0, "a small-track threshold is required");
-  ensure(api.config.minSpan > 0, "a small-track span threshold is required");
-  ensure(api.config.requireRaceHud === true, "streaming must wait for the race HUD");
 
   class FakeAttribute {
     constructor(count) {
@@ -838,20 +899,6 @@ addTest("Track streaming windows instances, restores full views and releases", (
       this.disposed = true;
     }
   }
-  class FakeShadow extends FakeMesh {}
-
-  function makeParts(count, spacing, x, y) {
-    const parts = [];
-    for (let i = 0; i < count; i++) {
-      const e = new Float32Array(16);
-      e[0] = e[5] = e[10] = e[15] = 1;
-      e[12] = x || 0;
-      e[13] = y || 0;
-      e[14] = i * spacing;
-      parts.push({ matrix: { elements: e } });
-    }
-    return parts;
-  }
   function makeScene() {
     return {
       items: [],
@@ -864,8 +911,30 @@ addTest("Track streaming windows instances, restores full views and releases", (
       }
     };
   }
-  function cameraAt(x, y, z) {
+  function partAt(x, y, z) {
+    const e = new Float32Array(16);
+    e[0] = e[5] = e[10] = e[15] = 1;
+    e[12] = x || 0;
+    e[13] = y || 0;
+    e[14] = z || 0;
+    return { matrix: { elements: e } };
+  }
+  // A line of parts running away from the camera along -z.
+  function lineParts(count, spacing, x) {
+    const parts = [];
+    for (let i = 0; i < count; i += 1) {
+      parts.push(partAt(x || 0, 0, -i * spacing));
+    }
+    return parts;
+  }
+  // A chase camera with a real 60°/1.5 lens. `yaw` 0 looks down -z; `pitch`
+  // is the raw y-component of the direction (negative looks down).
+  function cameraLook(x, y, z, yaw, pitch) {
+    const dx = Math.sin(yaw);
+    const dz = -Math.cos(yaw);
     return {
+      fov: 60,
+      aspect: 1.5,
       position: {
         x,
         y,
@@ -875,22 +944,94 @@ addTest("Track streaming windows instances, restores full views and releases", (
         }
       },
       getWorldDirection(v) {
-        v.x = 0;
-        v.y = 0;
-        v.z = -1;
+        v.x = dx;
+        v.y = pitch || 0;
+        v.z = dz;
         return v;
       }
     };
   }
+  function cameraAt(x, y, z) {
+    return cameraLook(x, y, z, 0, 0);
+  }
+  return {
+    sandbox,
+    api: sandbox.PolyTrackTrack,
+    FakeMesh,
+    makeScene,
+    partAt,
+    lineParts,
+    cameraAt,
+    cameraLook
+  };
+}
 
-  const scene = makeScene();
-  const env = { scene };
-  const parts = makeParts(4000, 5);
-  const base = new FakeMesh(parts.length);
-  const shadow = new FakeShadow(parts.length);
-  ensure(api.register(env, base, shadow, parts) === true, "a large track must be accepted");
+// The z of every instance currently in a mesh's drawn prefix.
+function streamDrawnZ(mesh, count) {
+  const out = [];
+  const arr = mesh.instanceMatrix.array;
+  for (let i = 0; i < count; i += 1) out.push(arr[i * 16 + 14]);
+  return out;
+}
+
+// Did the last upload touch this instance slot?
+function streamRangesCover(mesh, slot) {
+  for (const range of mesh.instanceMatrix.updateRanges || []) {
+    const start = range.start / 16;
+    const end = start + range.count / 16;
+    if (slot >= start && slot < end) return true;
+  }
+  return false;
+}
+
+// How many instance slots the last upload sent.
+function streamUploadedSlots(mesh) {
+  let total = 0;
+  for (const range of mesh.instanceMatrix.updateRanges || []) {
+    total += range.count / 16;
+  }
+  return total;
+}
+
+addTest("Track streaming loads only the track ahead of the car", () => {
+  const f = streamFixture();
+  const api = f.api;
+  ensure(api && typeof api.register === "function", "track-stream.js must expose the API");
+  ensure(api.version === 3, `API version: ${api.version}`);
+  ensure(api.config.radius > 0, "a near bubble is required");
   ensure(
-    shadow.instanceMatrix === base.instanceMatrix,
+    api.config.farRadius >= api.config.radius,
+    "the forward cone must reach at least as far as the bubble"
+  );
+  ensure(api.config.farMargin >= 1, "the cone must not be narrower than the view");
+  ensure(api.config.repackStep > 0, "a re-pack step is required");
+  ensure(api.config.turnDot > 0 && api.config.turnDot < 1, "a turn threshold is required");
+  ensure(
+    api.config.jumpStep > api.config.repackStep,
+    "a jump must be longer than a re-pack step"
+  );
+  ensure(
+    api.config.jumpBytesPerFrame > 0 &&
+      api.config.jumpBytesPerFrame <= api.config.uploadBytesPerFrame,
+    "the settle budget must not exceed the normal per-frame budget"
+  );
+  ensure(api.config.jumpSettleFrames > 0, "a jump must settle over some frames");
+  ensure(
+    api.config.maxUploadRanges > 0 && api.config.rangeGap >= 0,
+    "upload ranges must be bounded"
+  );
+  ensure(api.config.minInstances > 0, "a small-track threshold is required");
+  ensure(api.config.minSpan > 0, "a small-track span threshold is required");
+  ensure(api.config.requireRaceHud === true, "streaming must wait for the race HUD");
+
+  const scene = f.makeScene();
+  const env = { scene };
+  const parts = f.lineParts(4000, 5);
+  const mesh = new f.FakeMesh(parts.length);
+  const shadow = new f.FakeMesh(parts.length);
+  ensure(api.register(env, mesh, shadow, parts) === true, "a large track must be accepted");
+  ensure(
+    shadow.instanceMatrix === mesh.instanceMatrix,
     "the shadow mesh must share the base instance buffer"
   );
   api.finalize(env);
@@ -903,184 +1044,485 @@ addTest("Track streaming windows instances, restores full views and releases", (
   ensure(scene.items.length === 2, "both game meshes must stay in the scene");
 
   // Menu / track selection: no HUD, so the whole track stays drawn.
-  sandbox.document = { querySelector: () => null };
-  api.update(env, cameraAt(0, 0, 0));
+  f.sandbox.document = { querySelector: () => null };
+  api.update(env, f.cameraAt(0, 0, 0));
   ensure(api.stats(env).drawn === 4000, "previews must keep the whole track");
 
-  // Race HUD: only the window is left in the draw range.
-  sandbox.document = { querySelector: () => ({}) };
-  api.update(env, cameraAt(0, 0, 0));
+  // Race HUD: only the part of the track in front of the car is loaded.
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.update(env, f.cameraAt(0, 0, 0));
   state = api.stats(env);
   ensure(state.mode === "windowed", `streaming mode: ${state.mode}`);
   ensure(state.drawn > 0 && state.drawn < 4000, `window drawn: ${state.drawn}`);
   ensure(
-    base.count === state.drawn && shadow.count === state.drawn,
+    mesh.count === state.drawn && shadow.count === state.drawn,
     "both mesh counts must follow the window"
   );
-  ensure(base.instanceMatrix.needsUpdate === true, "the window must be uploaded");
+  ensure(mesh.instanceMatrix.needsUpdate === true, "the window must be uploaded");
   ensure(
-    base.instanceMatrix.updateRanges.length === 1 &&
-      base.instanceMatrix.updateRanges[0].count === state.drawn * 16,
-    "only the window prefix may be uploaded"
+    mesh.instanceMatrix.updateRanges.length === 1,
+    "the first pack must be one upload range"
   );
-  const nearDrawn = state.drawn;
+  ensure(mesh.instanceMatrix.updateRanges[0].start === 0, "the first pack starts at 0");
+  ensure(
+    mesh.instanceMatrix.updateRanges[0].count === state.drawn * 16,
+    "only the drawn prefix may be uploaded"
+  );
+  const firstZ = streamDrawnZ(mesh, state.drawn);
+  ensure(firstZ.every((z) => z < 0), `nothing behind the camera may be loaded: ${Math.max(...firstZ)}`);
+  ensure(
+    firstZ.every((z) => z >= -api.config.farRadius - 0.001),
+    "nothing beyond farRadius may be loaded"
+  );
+  ensure(new Set(firstZ).size === firstZ.length, "a part may not be loaded twice");
 
-  // A few units without a repack must not rewrite the window.
-  api.update(env, cameraAt(0, 0, 8));
-  ensure(api.stats(env).drawn === nearDrawn, "small moves must not repack");
+  // A few units without a re-pack must not rewrite the window.
+  const before = api.stats(env);
+  api.update(env, f.cameraAt(0, 0, -8));
+  ensure(api.stats(env).packs === before.packs, "small moves must not re-pack");
+  ensure(api.stats(env).writes === before.writes, "small moves must not upload");
 
-  // The window follows the camera to the far end of the track.
-  api.update(env, cameraAt(0, 0, 19995));
-  const far = api.stats(env);
-  ensure(far.drawn > 0 && far.drawn < 4000, `far drawn: ${far.drawn}`);
-  ensure(far.drawn !== nearDrawn, "the window must move with the camera");
+  // A full re-pack: the window slides forward, it is not rewritten.
+  api.update(env, f.cameraAt(0, 0, -api.config.repackStep));
+  const slid = api.stats(env);
+  ensure(slid.packs > before.packs, "a full step must re-pack");
+  ensure(slid.drawn > 0 && slid.drawn < 4000, `slid window: ${slid.drawn}`);
+  ensure(
+    slid.writes - before.writes < slid.drawn,
+    `a re-pack must not reload the window: ${slid.writes - before.writes} writes for ${slid.drawn} parts`
+  );
+  ensure(
+    streamUploadedSlots(mesh) < slid.drawn,
+    "a re-pack must only upload the changed instances"
+  );
+  const slidZ = streamDrawnZ(mesh, slid.drawn);
+  ensure(
+    slidZ.every((z) => z < -api.config.repackStep + 0.001),
+    `the car may not keep loading what it has passed: ${Math.max(...slidZ)}`
+  );
+  ensure(
+    slidZ.every(
+      (z) => z >= -api.config.repackStep - api.config.farRadius - 0.001
+    ),
+    "the window must stop at farRadius"
+  );
+  ensure(new Set(slidZ).size === slidZ.length, "no part may be loaded twice");
 
-  // Height is not part of the bounds: a jump above the track must keep the
-  // window instead of restoring (and uploading) the whole track mid-race.
-  api.update(env, cameraAt(0, 1000, 0));
-  ensure(api.stats(env).mode === "windowed", "a jump must not restore the track");
+  // A compact track: every part is within 440 units of every other, so a
+  // radius window would keep most of it loaded. The forward cone must not.
+  api.config.minInstances = 100;
+  const ringParts = [];
+  const ringCount = 1440;
+  for (let i = 0; i < ringCount; i += 1) {
+    const angle = (i / ringCount) * Math.PI * 2;
+    ringParts.push(f.partAt(Math.cos(angle) * 220, 0, Math.sin(angle) * 220));
+  }
+  const ringScene = f.makeScene();
+  const ringEnv = { scene: ringScene };
+  const ringMesh = new f.FakeMesh(ringCount);
+  api.register(ringEnv, ringMesh, null, ringParts);
+  api.finalize(ringEnv);
+  api.update(ringEnv, f.cameraAt(220, 0, 0));
+  const ring = api.stats(ringEnv);
+  ensure(ring.eligible === true, "the compact track must be eligible");
+  ensure(ring.mode === "windowed", `the compact track must stream: ${ring.mode}`);
+  ensure(
+    ring.drawn > 0 && ring.drawn < ringCount * 0.5,
+    `a compact track must not load as a whole: ${ring.drawn} of ${ringCount}`
+  );
+  ensure(
+    streamDrawnZ(ringMesh, ring.drawn).every((z) => z < 0.001),
+    "the half of a compact track behind the car must not be loaded"
+  );
 
-  // Leaving the track horizontally restores every instance.
-  api.update(env, cameraAt(5000, 0, 0));
+  // Leaving the track restores every instance; coming back starts a fresh
+  // window (the loaded set was replaced, so it must reload cleanly).
+  const beforeRestore = api.stats(env);
+  api.update(env, f.cameraAt(5000, 0, 0));
   const all = api.stats(env);
   ensure(all.mode === "originals", `full mode: ${all.mode}`);
   ensure(all.drawn === 4000, `restored drawn: ${all.drawn}`);
-  ensure(base.count === 4000 && shadow.count === 4000, "full counts must be restored");
-
-  // A small track is never eligible and never touched.
-  const smallScene = makeScene();
-  const smallEnv = { scene: smallScene };
-  const smallParts = makeParts(40, 5);
-  const smallMesh = new FakeMesh(40);
-  ensure(api.register(smallEnv, smallMesh, null, smallParts) === true, "small tracks register");
-  api.finalize(smallEnv);
-  const small = api.stats(smallEnv);
-  ensure(small.eligible === false, "small tracks must not stream");
-  ensure(small.drawn === 40, `small drawn: ${small.drawn}`);
-  ensure(smallMesh.count === 40, "small tracks keep every instance");
-  ensure(smallScene.items.length === 1, "small tracks keep the game mesh");
-
-  // Beyond the near radius, only the forward view cone is kept.
-  api.config.radius = 1;
-  api.config.farRadius = 800;
-  api.config.behindDistance = 0;
-  api.config.minInstances = 100;
-  api.config.minSpan = 100;
-  const coneParts = makeParts(400, 5, 0, 0).map((part, i) => {
-    part.matrix.elements[14] = -1000 + i * 5;
-    return part;
-  });
-  const coneScene = makeScene();
-  const coneEnv = { scene: coneScene };
-  const coneMesh = new FakeMesh(coneParts.length);
-  api.register(coneEnv, coneMesh, null, coneParts);
-  api.finalize(coneEnv);
-  api.update(coneEnv, cameraAt(0, 0, 0));
-  const cone = api.stats(coneEnv);
-  ensure(cone.eligible === true, "the cone track must be eligible");
-  ensure(cone.drawn > 0 && cone.drawn < 400, `cone drawn: ${cone.drawn}`);
-  let coneMin = Infinity;
-  let coneMax = -Infinity;
-  for (let i = 0; i < coneMesh.count; i++) {
-    const z = coneMesh.instanceMatrix.array[i * 16 + 14];
-    if (z < coneMin) coneMin = z;
-    if (z > coneMax) coneMax = z;
-  }
-  ensure(coneMax <= 0.001, `nothing behind the camera may be drawn: ${coneMax}`);
-  ensure(coneMin >= -800.001, `the cone must stop at farRadius: ${coneMin}`);
-  api.release(coneEnv);
-
-  // A re-pack is applied in slices, so no single frame replaces the whole
-  // window; counts and the drawn total stay consistent while it is in flight.
-  const spreadScene = makeScene();
-  const spreadEnv = { scene: spreadScene };
-  const spreadPartsA = makeParts(2000, 5);
-  const spreadPartsB = makeParts(2000, 5, 40, 0);
-  const spreadMeshA = new FakeMesh(2000);
-  const spreadMeshB = new FakeMesh(2000);
-  api.register(spreadEnv, spreadMeshA, null, spreadPartsA);
-  api.register(spreadEnv, spreadMeshB, null, spreadPartsB);
-  api.finalize(spreadEnv);
-  api.update(spreadEnv, cameraAt(0, 0, 0), false);
-  ensure(api.stats(spreadEnv).mode === "windowed", "the spread test starts windowed");
-  const uploadBudget = api.config.uploadBytesPerFrame;
-  api.config.uploadBytesPerFrame = 1;
-  api.update(spreadEnv, cameraAt(0, 0, 4000), true);
-  let spread = api.stats(spreadEnv);
-  ensure(spread.pending === 1, `a budgeted pack must leave work pending: ${spread.pending}`);
+  ensure(mesh.count === 4000, "full counts must be restored");
   ensure(
-    spread.drawn === spreadMeshA.count + spreadMeshB.count,
-    "drawn must match the groups already switched"
+    all.writes - beforeRestore.writes === 4000,
+    "a full restore must count as writing every instance"
   );
-  let spreadFrames = 0;
-  while (api.stats(spreadEnv).pending > 0 && spreadFrames < 10) {
-    api.update(spreadEnv, cameraAt(0, 0, 4000), true);
-    spreadFrames += 1;
-  }
-  spread = api.stats(spreadEnv);
-  ensure(spread.pending === 0, "the spread pack must finish");
   ensure(
-    spread.drawn === spreadMeshA.count + spreadMeshB.count,
-    "drawn must match counts after the spread pack"
+    all.uploaded - beforeRestore.uploaded === 4000,
+    "a full restore must upload every instance"
   );
-  ensure(spread.packs >= 2, `packs must be counted: ${spread.packs}`);
-  api.config.uploadBytesPerFrame = uploadBudget;
-  api.release(spreadEnv);
-
-  // A respawn is a jump far beyond a re-pack step. Its re-pack must not burst
-  // into a single frame on top of the game's own reset work, and its counts
-  // must still add up while the window is being replaced.
-  const jumpScene = makeScene();
-  const jumpEnv = { scene: jumpScene };
-  const jumpMeshes = [];
-  api.config.minInstances = 100;
-  api.config.minSpan = 100;
-  api.config.repackStep = 16;
-  api.config.jumpStep = 100;
-  api.config.uploadBytesPerFrame = 256 * 1024;
-  api.config.jumpBytesPerFrame = 64 * 1024;
-  api.config.jumpSettleFrames = 4;
-  for (let g = 0; g < 8; g++) {
-    const mesh = new FakeMesh(500);
-    jumpMeshes.push(mesh);
-    api.register(jumpEnv, mesh, null, makeParts(500, 0.5, g * 10, 0));
-  }
-  api.finalize(jumpEnv);
-  api.config.jumpSettleFrames = 0;
-  api.update(jumpEnv, cameraAt(0, 0, 0), true);
-  ensure(
-    api.stats(jumpEnv).mode === "windowed" && api.stats(jumpEnv).pending === 0,
-    "the baseline pack must finish in one frame"
-  );
-  api.config.jumpSettleFrames = 4;
-  api.update(jumpEnv, cameraAt(0, 0, 150), true);
-  let jump = api.stats(jumpEnv);
-  ensure(jump.pending > 0, `a jump must be spread over frames: ${jump.pending}`);
-  ensure(
-    jump.jumps === 1,
-    `a respawn or reset must count as exactly one jump: ${jump.jumps}`
-  );
-  const jumpDrawn = () => jumpMeshes.reduce((sum, mesh) => sum + mesh.count, 0);
-  ensure(jump.drawn === jumpDrawn(), "drawn must match the groups already switched");
-  let jumpFrames = 0;
-  while (api.stats(jumpEnv).pending > 0 && jumpFrames < 20) {
-    api.update(jumpEnv, cameraAt(0, 0, 150), true);
-    jumpFrames += 1;
-  }
-  jump = api.stats(jumpEnv);
-  ensure(jump.pending === 0, "the jump pack must finish");
-  ensure(jumpFrames < 10, `the jump must settle quickly: ${jumpFrames} frames`);
-  ensure(jump.drawn === jumpDrawn(), "drawn must match counts after the jump pack");
-  ensure(jump.drawn < 8 * 500, "the window must still be a window after a jump");
-  api.release(jumpEnv);
-  ensure(jumpScene.items.length === 0, "the jump track must release cleanly");
-  api.config.uploadBytesPerFrame = uploadBudget;
+  api.update(env, f.cameraAt(0, 0, -200));
+  const again = api.stats(env);
+  ensure(again.mode === "windowed", "the window must resume after a restore");
+  ensure(mesh.count === again.drawn && again.drawn > 0, "the resumed window is correct");
 
   api.release(env);
   ensure(scene.items.length === 0, "release must detach every mesh from the scene");
   ensure(api.stats(env) === null, "release must forget the track");
+  api.release(ringEnv);
+  ensure(ringScene.items.length === 0, "release must detach compact tracks too");
+
+  // A small track is never eligible and never touched.
+  api.config.minInstances = 3000;
+  const smallScene = f.makeScene();
+  const smallEnv = { scene: smallScene };
+  const smallMesh = new f.FakeMesh(40);
+  api.register(smallEnv, smallMesh, null, f.lineParts(40, 5));
+  api.finalize(smallEnv);
+  const small = api.stats(smallEnv);
+  ensure(small.eligible === false, "small tracks must not stream");
+  ensure(small.drawn === 40 && smallMesh.count === 40, "small tracks keep every instance");
+  ensure(smallScene.items.length === 1, "small tracks keep the game mesh");
   api.release(smallEnv);
-  ensure(smallScene.items.length === 0, "release must detach small tracks too");
+});
+
+addTest("A re-pack reuses loaded instances instead of reloading them", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.config.minInstances = 100;
+  const scene = f.makeScene();
+  const env = { scene };
+  const parts = f.lineParts(2000, 5);
+  const mesh = new f.FakeMesh(parts.length);
+  api.register(env, mesh, null, parts);
+  api.finalize(env);
+
+  api.update(env, f.cameraAt(0, 0, 0));
+  const first = api.stats(env);
+  ensure(first.mode === "windowed", "the track must stream");
+  ensure(
+    first.writes === first.drawn,
+    `the first pack writes each drawn part once: ${first.writes}/${first.drawn}`
+  );
+
+  const survivorSlot = 50;
+  const survivorZ = mesh.instanceMatrix.array[survivorSlot * 16 + 14];
+  const writesBefore = first.writes;
+  const uploadedBefore = first.uploaded;
+
+  api.update(env, f.cameraAt(0, 0, -api.config.repackStep));
+  const second = api.stats(env);
+  const ranges = mesh.instanceMatrix.updateRanges;
+  ensure(
+    ranges.length > 0 && ranges.length <= api.config.maxUploadRanges,
+    `upload ranges must stay capped: ${ranges.length}`
+  );
+  let previousEnd = 0;
+  for (const range of ranges) {
+    ensure(range.start >= previousEnd, "upload ranges must not overlap");
+    ensure(
+      range.start % 16 === 0 && range.count % 16 === 0,
+      "upload ranges must be whole instances"
+    );
+    ensure(
+      range.start + range.count <= second.drawn * 16,
+      "upload ranges must stay inside the drawn prefix"
+    );
+    previousEnd = range.start + range.count;
+  }
+  ensure(
+    streamUploadedSlots(mesh) >= second.writes - writesBefore,
+    "every copied instance must be inside an upload range"
+  );
+  ensure(
+    second.uploaded - uploadedBefore >= second.writes - writesBefore,
+    "the stats must count every copied instance as uploaded"
+  );
+  ensure(
+    second.uploaded - uploadedBefore <= second.drawn,
+    "a re-pack may not upload more than the window"
+  );
+  const drawnZ = streamDrawnZ(mesh, second.drawn);
+  ensure(drawnZ.indexOf(survivorZ) !== -1, "the fixture expects this instance to stay loaded");
+  ensure(
+    !streamRangesCover(mesh, survivorSlot),
+    "an instance that stayed loaded must not be uploaded again"
+  );
+  ensure(
+    streamUploadedSlots(mesh) < second.drawn,
+    `only changed instances may be uploaded: ${streamUploadedSlots(mesh)} of ${second.drawn}`
+  );
+  ensure(
+    second.writes - writesBefore < second.drawn,
+    `a re-pack must not rewrite the window: ${second.writes - writesBefore}`
+  );
+  ensure(second.entered > 0 && second.left > 0, "the window must have slid");
+  ensure(drawnZ.every((z) => z < 0), "the window must stay ahead of the car");
+  ensure(new Set(drawnZ).size === drawnZ.length, "no part may be loaded twice");
+
+  // Another step: the same invariants, and the surviving slot is still kept.
+  api.update(env, f.cameraAt(0, 0, -api.config.repackStep * 2));
+  const third = api.stats(env);
+  ensure(
+    third.writes - second.writes < third.drawn,
+    "every re-pack must stay incremental"
+  );
+  ensure(
+    !streamRangesCover(mesh, survivorSlot),
+    "a surviving instance must not be re-uploaded on a later pack"
+  );
+  ensure(
+    streamDrawnZ(mesh, third.drawn).every((z) => z < -api.config.repackStep),
+    "the window must keep moving ahead"
+  );
+
+  // With a single allowed range a scattered re-pack has to fall back to one
+  // span; that span must still cover every copied instance and stay in bounds.
+  api.config.maxUploadRanges = 1;
+  api.update(env, f.cameraAt(0, 0, -api.config.repackStep * 3));
+  const fourth = api.stats(env);
+  ensure(
+    mesh.instanceMatrix.updateRanges.length === 1,
+    `a scattered re-pack must fall back to one span: ${mesh.instanceMatrix.updateRanges.length}`
+  );
+  ensure(
+    fourth.uploaded - third.uploaded >= fourth.writes - third.writes,
+    "the fallback span must cover every copied instance"
+  );
+  ensure(
+    fourth.uploaded - third.uploaded <= fourth.drawn,
+    "the fallback span must stay inside the window"
+  );
+  api.release(env);
+});
+
+addTest("A failed registration leaves no phantom track behind", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  // A part that cannot take the layer's slot marker: register() must refuse
+  // the track and leave no empty state behind for stats or the perf harness.
+  const parts = f.lineParts(40, 5).map((p) => Object.freeze(p));
+  const mesh = new f.FakeMesh(parts.length);
+  const scene = f.makeScene();
+  const env = { scene };
+  ensure(
+    api.register(env, mesh, null, parts) === false,
+    "a track that cannot be indexed must be refused"
+  );
+  ensure(scene.items.length === 0, "a refused track must not enter the scene");
+  ensure(api.stats(env) === null, "a refused track must leave no state");
+  ensure(api.stats().length === 0, "a refused track must not stay in the state list");
+});
+
+addTest("An idle camera does not re-pack, even looking steeply down", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.config.minInstances = 100;
+  api.config.minSpan = 100;
+  const scene = f.makeScene();
+  const env = { scene };
+  const parts = f.lineParts(4000, 5);
+  const mesh = new f.FakeMesh(parts.length);
+  api.register(env, mesh, null, parts);
+  api.finalize(env);
+
+  // About 60° down: a 3D dot between the stored heading and the horizontal
+  // heading would read 0.5 here and re-pack on every single frame.
+  const pitched = f.cameraLook(0, 0, 0, 0, -Math.tan(Math.PI / 3));
+  api.update(env, pitched);
+  const parked = api.stats(env);
+  ensure(parked.mode === "windowed" && parked.drawn > 0, "the dive must stream");
+  for (let i = 0; i < 5; i += 1) {
+    api.update(env, f.cameraLook(0, 0, 0, 0, -Math.tan(Math.PI / 3)));
+  }
+  const idle = api.stats(env);
+  ensure(
+    idle.packs === parked.packs,
+    `an idle camera must not re-pack: ${idle.packs - parked.packs} extra packs`
+  );
+  ensure(
+    idle.writes === parked.writes,
+    "an idle camera must not rewrite instances"
+  );
+
+  // A real turn, however pitched, must still re-pack the window.
+  api.update(env, f.cameraLook(0, 0, 0, 1.2, -Math.tan(Math.PI / 3)));
+  ensure(
+    api.stats(env).packs > idle.packs,
+    "a sharp turn must re-pack even while pitching"
+  );
+  api.release(env);
+});
+
+addTest("A group out of range is dropped and reloaded cleanly", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.config.minInstances = 100;
+  api.config.minSpan = 100;
+  const scene = f.makeScene();
+  const env = { scene };
+  const near = new f.FakeMesh(100);
+  const far = new f.FakeMesh(100);
+  api.register(env, near, null, f.lineParts(100, 5, 0));
+  api.register(env, far, null, f.lineParts(100, 5, 40).map((p) => {
+    p.matrix.elements[14] -= 500;
+    return p;
+  }));
+  api.finalize(env);
+
+  api.update(env, f.cameraAt(0, 0, 0));
+  ensure(near.count > 0, "the near group must load first");
+  ensure(far.count === 0, "the far group is out of range");
+
+  // Drive past the near group: its whole box leaves farRadius, so it is
+  // dropped without scanning or rewriting its instances.
+  for (let z = -64; z >= -700; z -= 64) {
+    api.update(env, f.cameraAt(0, 0, z));
+  }
+  let state = api.stats(env);
+  ensure(near.count === 0, `the passed group must be dropped: ${near.count}`);
+  ensure(far.count > 0, `the group ahead must load: ${far.count}`);
+  ensure(state.drawn === near.count + far.count, "drawn must match the group counts");
+  const farZ = streamDrawnZ(far, far.count);
+  ensure(new Set(farZ).size === farZ.length, "no part may be loaded twice");
+
+  // Coming back must reload the dropped group cleanly (290 units back, so
+  // this is a normal slide and not a jump rebuild).
+  api.update(env, f.cameraAt(0, 0, -350));
+  state = api.stats(env);
+  ensure(near.count > 0, `the dropped group must reload: ${near.count}`);
+  ensure(state.drawn === near.count + far.count, "drawn must match after reload");
+  const nearZ = streamDrawnZ(near, near.count);
+  ensure(new Set(nearZ).size === nearZ.length, "a reloaded part may not be duplicated");
+  api.release(env);
+});
+
+addTest("A jump rebuilds the window and is spread over frames", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  const scene = f.makeScene();
+  const env = { scene };
+  api.config.minInstances = 100;
+  api.config.minSpan = 100;
+  api.config.repackStep = 16;
+  api.config.jumpStep = 100;
+  api.config.jumpSettleFrames = 4;
+  api.config.jumpBytesPerFrame = 64;
+  const meshes = [];
+  for (let g = 0; g < 8; g += 1) {
+    const mesh = new f.FakeMesh(500);
+    meshes.push(mesh);
+    api.register(env, mesh, null, f.lineParts(500, 2, g * 10));
+  }
+  api.finalize(env);
+  const drawnNow = () => meshes.reduce((sum, mesh) => sum + mesh.count, 0);
+
+  api.update(env, f.cameraAt(0, 0, 0), false);
+  let state = api.stats(env);
+  ensure(
+    state.mode === "windowed" && state.pending === 0,
+    "the first pack must finish in one call"
+  );
+  ensure(state.drawn === drawnNow(), "drawn must match the group counts");
+  ensure(state.drawn > 0 && state.drawn < 4000, `the window must be a window: ${state.drawn}`);
+
+  api.update(env, f.cameraAt(0, 0, -150), true);
+  state = api.stats(env);
+  ensure(state.jumps === 1, `a reset must count as one jump: ${state.jumps}`);
+  ensure(state.pending > 0, `a jump re-pack must be spread over frames: ${state.pending}`);
+  ensure(state.drawn === drawnNow(), "drawn must match the groups already switched");
+
+  let frames = 0;
+  while (api.stats(env).pending > 0 && frames < 12) {
+    api.update(env, f.cameraAt(0, 0, -150), true);
+    frames += 1;
+  }
+  state = api.stats(env);
+  ensure(state.pending === 0, "the jump re-pack must finish");
+  ensure(frames < 12, `the jump must settle quickly: ${frames} frames`);
+  ensure(state.drawn === drawnNow(), "drawn must match the counts after the jump");
+  ensure(
+    state.drawn > 0 && state.drawn < 4000,
+    `the window must stay a window after a jump: ${state.drawn}`
+  );
+  const zs = [];
+  for (const mesh of meshes) {
+    for (const z of streamDrawnZ(mesh, mesh.count)) zs.push(z);
+  }
+  ensure(zs.every((z) => z < -150 + 0.001), "the rebuilt window must only hold what is ahead");
+  api.release(env);
+  ensure(scene.items.length === 0, "the jump track must release cleanly");
+});
+
+addTest("A part-list scan is spread over frames even without uploads", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.config.minInstances = 100;
+  api.config.minSpan = 100;
+  api.config.repackStep = 16;
+  api.config.uploadBytesPerFrame = 100 * 1024;
+  const scene = f.makeScene();
+  const env = { scene };
+  const a = new f.FakeMesh(20000);
+  const b = new f.FakeMesh(20000);
+  api.register(env, a, null, f.lineParts(20000, 2, 0));
+  api.register(env, b, null, f.lineParts(20000, 2, 40));
+  api.finalize(env);
+  api.update(env, f.cameraAt(0, 0, 0), false);
+  ensure(api.stats(env).pending === 0, "the first pack finishes in one call");
+  const drawn = () => a.count + b.count;
+
+  // Only a handful of instances change here, but each group has 20,000 parts
+  // to scan: the scan must be charged to the budget, or one frame walks them
+  // all (the periodic hitch on a long track).
+  api.update(env, f.cameraAt(0, 0, -api.config.repackStep), true);
+  let state = api.stats(env);
+  ensure(state.packs === 2, `the move must re-pack: ${state.packs}`);
+  ensure(state.pending === 1, `the scan must be spread over frames: ${state.pending}`);
+  ensure(state.drawn === drawn(), "drawn must match the groups already switched");
+  let frames = 0;
+  while (api.stats(env).pending > 0 && frames < 6) {
+    api.update(env, f.cameraAt(0, 0, -api.config.repackStep), true);
+    frames += 1;
+  }
+  state = api.stats(env);
+  ensure(state.pending === 0, "the spread pack must finish");
+  ensure(frames < 3, `the scan must settle quickly: ${frames} frames`);
+  ensure(state.drawn === drawn(), "drawn must match the counts after the pack");
+  api.release(env);
+});
+
+addTest("A spread re-pack keeps every group's draw range consistent", () => {
+  const f = streamFixture();
+  const api = f.api;
+  f.sandbox.document = { querySelector: () => ({}) };
+  api.config.minInstances = 100;
+  api.config.minSpan = 100;
+  api.config.uploadBytesPerFrame = 1;
+  const scene = f.makeScene();
+  const env = { scene };
+  const a = new f.FakeMesh(2000);
+  const b = new f.FakeMesh(2000);
+  api.register(env, a, null, f.lineParts(2000, 5, 0));
+  api.register(env, b, null, f.lineParts(2000, 5, 40));
+  api.finalize(env);
+  api.update(env, f.cameraAt(0, 0, 0), false);
+  ensure(api.stats(env).pending === 0, "the first pack finishes in one call");
+  const drawn = () => a.count + b.count;
+  api.update(env, f.cameraAt(0, 0, -5000), true);
+  let state = api.stats(env);
+  ensure(state.pending > 0, "a budgeted pack must leave work pending");
+  ensure(state.drawn === drawn(), "drawn must match the groups already switched");
+  let frames = 0;
+  while (api.stats(env).pending > 0 && frames < 10) {
+    api.update(env, f.cameraAt(0, 0, -5000), true);
+    frames += 1;
+    ensure(
+      api.stats(env).drawn === drawn(),
+      "drawn must stay consistent while the pack is spread"
+    );
+  }
+  state = api.stats(env);
+  ensure(state.pending === 0, "the spread pack must finish");
+  ensure(frames >= 1, `the pack must have been spread: ${frames} frames`);
+  ensure(drawn() > 0 && drawn() < 4000, "the window must stay a window");
+  api.release(env);
 });
 
 (async () => {

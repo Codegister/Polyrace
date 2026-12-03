@@ -39,17 +39,21 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   a small `Resolution NN%`
   badge in the corner while the picture is softened, so a blurrier image never
   looks like a bug. No setting is changed and nothing is reloaded.
-* **Windowed track geometry.** The game builds one `InstancedMesh` per part
-  type/colour containing every copy of that part in the whole track, with
+* **Forward-only track streaming.** The game builds one `InstancedMesh` per
+  part type/colour containing every copy of that part in the whole track, with
   `frustumCulled = false`. On a long track that submits the entire map every
-  frame, twice with shadows. `track-stream.js` rewrites each mesh's instance
-  table as the player moves so only parts around the camera, plus the view cone
-  down the track, are in the drawn range, keeping the game's draw-call count
-  unchanged. Small tracks (under
-  3000 instances or shorter than 700 units) are left untouched, and views that
-  show the whole map (menu preview, track selection, editor zoomed out) always
-  draw every part. A respawn or restart is a jump far beyond one re-pack step,
-  so its re-pack is spread over a few frames at a smaller per-frame budget
+  frame, twice with shadows. `track-stream.js` keeps only the parts in front of
+  the camera in each mesh's drawn range — a small bubble plus the forward view
+  cone down the track — so a compact track that loops back on itself no longer
+  keeps its whole map loaded just because every part is physically close. A
+  part is loaded once when it comes into view; a re-pack copies only the parts
+  that entered or left, keeping the game's draw-call count unchanged. Solo and
+  multiplayer races both start the game's own track screen, so both run the same
+  `Track` build and get the same window.
+  Small tracks (under 3000 instances or shorter than 250 units) are left
+  untouched, and views that show the whole map (menu preview, track selection,
+  editor zoomed out) always draw every part. A respawn or restart replaces the
+  loaded set and is spread over a few frames at a smaller per-frame budget
   instead of landing in one frame on top of the game's own reset work.
 
 ### Layout
@@ -58,7 +62,7 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | --- | --- |
 | `scripts/serve.js` | Zero‑dependency static dev server (no directory listings, like production). |
 | `perf.js` | Adaptive render-resolution governor (pixel ratio only, with an on-screen badge). |
-| `track-stream.js` | Windows track geometry around the camera and view cone. |
+| `track-stream.js` | Streams track geometry ahead of the car, loading each part once. |
 | `perf-ab.js` | Opt-in (`?perfab=1`) real-device A/B harness: frame time, dropped frames, WebGL counts. |
 | `scripts/build-site.js` | Assembles the clean deployable site in `dist/`. |
 | `multiplayer/` | Live multiplayer: invite-code rooms, presence, state streaming (see `MULTIPLAYER.md`). |
@@ -98,26 +102,38 @@ instance data from GPU memory.
 How it works:
 
 * at build time the parts of a track are counted; tracks under `minInstances`
-  (3000) or with a horizontal extent under `minSpan` (700 units) are left
+  (3000) or with a horizontal extent under `minSpan` (250 units) are left
   exactly as the game made them;
-* while the race HUD (`.timer` / `.speedometer` inside `#ui`) is mounted, every
-  `repackStep` (64) units of travel the layer rewrites each mesh's instance
-  table: only parts within `radius` (300) of a centre pushed `lookAhead` (0.35)
-  of the radius ahead of the camera are copied to the front, and
-  `mesh.count` is set to that number. Parts more than `behindDistance` (60)
-  behind the camera are skipped. Outside `radius`, parts stay drawn out to
-  `farRadius` (450) while they are inside a cone `farMargin` (1.2) times the
-  camera's horizontal half-FOV, so the long view down a straight (arches,
-  distant scenery) is still there;
-* the upload uses the buffer attribute's update range, so only the drawn prefix
-  is sent to the GPU, not the full instance table;
-* a re-pack is applied a few groups at a time, up to roughly
-  `uploadBytesPerFrame` (256 KiB) per frame, so one frame never replaces the
-  whole window. Each group switches atomically from its old draw range to the
-  new one, so intermediate frames still draw uploaded geometry;
-* the re-pack starts at most once per 64 units of travel (or after a sharp
-  turn), instead of running every frame. Draw-call count does not change: still
-  one call per part type/colour;
+* while the race HUD (`.timer` / `.speedometer` inside `#ui`) is mounted, the
+  layer keeps a loaded set per mesh. A part is in the set when it is inside the
+  bubble in front of the camera (`radius`, 140 units) or inside the forward
+  cone: out to `farRadius` (450) and `farMargin` (1.2) times the screen's
+  corner half-angle, so the whole frustum is covered. The cone only points
+  forwards, so nothing behind the camera plane is ever loaded — however close
+  a compact track loops back on itself;
+* when the camera has moved `repackStep` (64) units, or turned past `turnDot`
+  (0.6), the set slides: parts the car has passed are dropped and the parts
+  that have just come into view are appended. While it stays in view a part is
+  loaded once: it is not copied into the buffer again. A dropped slot is
+  filled from the end of the set, so the drawn range always stays a dense
+  prefix;
+* only the instances that entered or left are copied, and their changed slots
+  are uploaded with the buffer attribute's update ranges. Nearby slots are
+  merged (`rangeGap`) and the number of ranges is capped
+  (`maxUploadRanges`), so a normal re-pack sends a few ranges — or one span
+  that can cover most of the window when the changed slots are scattered.
+  Unchanged slots between changed ones ride along, but only the changed slots
+  are copied;
+* the first pack of a race, a respawn, a reset to the start and a jump replace
+  the loaded set wholesale and rebuild each group in one upload. That work is
+  applied a few groups at a time, against a per-frame budget
+  (`uploadBytesPerFrame`, 256 KiB, charging both written instances and parts
+  examined), and against `jumpBytesPerFrame` (64 KiB) for `jumpSettleFrames`
+  after a jump, so it never lands in one frame on top of the game's own reset
+  work.
+  Each group switches atomically from its old draw range to the new one, so
+  intermediate frames still draw uploaded geometry;
+* draw-call count does not change: still one call per part type/colour;
 * only horizontal bounds are checked: a jump can put the camera above every
   part without meaning the camera left the track, and restoring the whole
   track there would upload all of it just before the window is needed again.
@@ -130,10 +146,11 @@ How it works:
 Tune or verify it from the browser console (or with `?trackstream=debug`):
 
 ```js
-PolyTrackTrack.config.radius = 240;      // live, next re-pack
+PolyTrackTrack.config.radius = 90;        // smaller bubble in front of the car
+PolyTrackTrack.config.farRadius = 360;   // shorter view down the track
 PolyTrackTrack.config.repackStep = 96;   // fewer, larger re-packs
 PolyTrackTrack.config.uploadBytesPerFrame = 256 * 1024; // smaller slices
-PolyTrackTrack.stats();                  // mode, drawn, draws, packs, pending
+PolyTrackTrack.stats();         // mode, drawn, writes, uploaded, entered, left
 PolyTrackTrack.setEnabled(false);        // show the whole track again
 ```
 
@@ -185,7 +202,9 @@ one bucket per second:
   Safari has no memory API, so read the JS heap from the Web Inspector memory
   timeline and the JSON records `heap.supported: false`;
 * `summary.streaming.mode/drawn/instances` and `buckets[].mode/drawn` confirm
-  the window is active in run B;
+  the window is active in run B; `streaming.writes/uploaded` compare the
+  instance slots copied with the slots actually sent (merged ranges pad),
+  `streaming.entered/left` say how many parts entered or left the window;
 * `buckets[].packsDelta/pending/sliceMsLast/sliceMsMax` — how many re-packs the
   second did and what the worst sliced upload cost, so a hitch can be tied to
   track work;
