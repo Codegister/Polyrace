@@ -29415,12 +29415,12 @@
                     return R || console.error("Determinism check failed: Simulation"),
                     R
                 }
-                function a(e) {
+                function a(e, x) {
                     var t, n;
                     const i = e.id
                       , r = e.model
-                      , a = r.controls.getControls(r.getTime().numberOfFrames);
-                    r.step();
+                      , a = x || r.controls.getControls(r.getTime().numberOfFrames);
+                    x || r.step();
                     const s = r.getPosition()
                       , o = r.getQuaternion()
                       , l = r.getWheelPosition(0)
@@ -29578,8 +29578,22 @@
                                     if (e.model.hasStarted()) {
                                         if (null == e.targetSimulationTime)
                                             throw new Error("Non-realtime simulation requires targetSimulationTime");
-                                        e.model.getTime().numberOfFrames < Sh.maxFrames && !e.model.hasFinished() && e.model.getTime().lessThan(e.targetSimulationTime) && !e.isPaused && (t.push(a(e)),
-                                        i = !1)
+                                        /* PolyTrack ghost sampling: the car still steps every
+                                           simulated millisecond, but a ~1 KB CarState is only
+                                           built and posted for one step in sixteen and for the
+                                           step that reaches the target or the finish, so a ghost
+                                           no longer clones ~1,000 states a second into the page. */
+                                        if (e.model.getTime().numberOfFrames < Sh.maxFrames && !e.model.hasFinished() && e.model.getTime().lessThan(e.targetSimulationTime) && !e.isPaused) {
+                                            const r = e.model.getTime().numberOfFrames;
+                                            if ((15 & r) === 15 || r + 1 >= e.targetSimulationTime.numberOfFrames)
+                                                t.push(a(e));
+                                            else {
+                                                const s = e.model.controls.getControls(r);
+                                                e.model.step(),
+                                                e.model.hasFinished() && t.push(a(e, s))
+                                            }
+                                            i = !1
+                                        }
                                     }
                                 if (i)
                                     break

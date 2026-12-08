@@ -242,6 +242,226 @@ addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
   );
 });
 
+// The shipped replay buffer, extracted from the bundle so the real decimation
+// and interpolation code runs rather than a copy of it.
+function ghostReplayFixture() {
+  const start = bundle.indexOf("const xP = class {");
+  ensure(start !== -1, "the ghost replay buffer must be in the bundle");
+  const end = bundle.indexOf("var kP = i(4804)", start);
+  ensure(end !== -1, "the end of the ghost replay buffer is missing");
+  const sandbox = {};
+  vm.runInNewContext(
+    [
+      "var bP = new WeakMap();",
+      "function AP(e, t, n) { return t.get(e); }",
+      "function Gp(e) { this.numberOfFrames = e; }",
+      bundle.slice(start, end),
+      "globalThis.__Replay = xP;",
+      "globalThis.__frames = bP;",
+    ].join("\n"),
+    sandbox
+  );
+  return sandbox;
+}
+
+const GHOST_CONTACT = [null, null, null, null];
+const GHOST_SUSPENSION = [0.12, 0.12, 0.12, 0.12];
+const GHOST_ZERO4 = [0, 0, 0, 0];
+const GHOST_ONE4 = [1, 1, 1, 1];
+const GHOST_WHEELS = [
+  { x: 0.7, y: 0, z: 1.3 },
+  { x: -0.7, y: 0, z: 1.3 },
+  { x: 0.7, y: 0, z: -1.4 },
+  { x: -0.7, y: 0, z: -1.4 },
+];
+const GHOST_WHEEL_QUATS = [
+  { x: 0, y: 0, z: 0, w: 1 },
+  { x: 0, y: 0, z: 0, w: 1 },
+  { x: 0, y: 0, z: 0, w: 1 },
+  { x: 0, y: 0, z: 0, w: 1 },
+];
+const GHOST_CONTROLS = {
+  up: true,
+  right: false,
+  down: false,
+  left: false,
+  reset: false,
+};
+
+function ghostReplayState(frames, x) {
+  return {
+    id: 7,
+    frames,
+    speedKmh: 120,
+    hasStarted: true,
+    finishFrames: null,
+    nextCheckpointIndex: 0,
+    hasCheckpointToRespawnAt: false,
+    position: { x, y: 0, z: -x },
+    quaternion: { x: 0, y: 0, z: 0, w: 1 },
+    collisionImpulses: [],
+    wheelContact: GHOST_CONTACT,
+    wheelSuspensionLength: GHOST_SUSPENSION,
+    wheelSuspensionVelocity: GHOST_ZERO4,
+    wheelRotation: GHOST_ZERO4,
+    wheelDeltaRotation: GHOST_ZERO4,
+    wheelSkidInfo: GHOST_ONE4,
+    wheelPosition: GHOST_WHEELS,
+    wheelQuaternion: GHOST_WHEEL_QUATS,
+    brakeLightEnabled: false,
+    controls: GHOST_CONTROLS,
+  };
+}
+
+addTest("A long ghost replay keeps display-rate keyframes and interpolates them", () => {
+  const sandbox = ghostReplayFixture();
+  const Replay = sandbox.__Replay;
+  const FRAMES = 180000; // three minutes of 1 kHz simulation
+  const replay = new Replay();
+  replay.push(ghostReplayState(0, 0));
+  for (let f = 1; f <= FRAMES; f += 1) {
+    replay.push(ghostReplayState(f, f * 0.02));
+  }
+
+  const stored = sandbox.__frames.get(replay).length;
+  ensure(
+    stored <= FRAMES / 15,
+    `a ghost must keep at most one state per 16 ms: ${stored} for ${FRAMES} frames`
+  );
+  // A serialized CarState was ~1,076 bytes on a real run: this is the difference
+  // between tens of megabytes a minute and a few.
+  ensure(
+    stored * 1076 < 15 * 1024 * 1024,
+    `a three minute ghost must stay well under 15 MB: ${((stored * 1076) / 1048576).toFixed(1)} MB`
+  );
+  ensure(
+    replay.getLastFrame().numberOfFrames === FRAMES,
+    "the loaded frame must still report the true end of the stream"
+  );
+  ensure(
+    replay.getFrame(0) !== null && replay.getFrame(0).frames === 0,
+    "a rewind must still find frame 0"
+  );
+  ensure(replay.getFrame(FRAMES) !== null, "the final keyframe must be addressable");
+
+  // Playback at 60 fps: one interpolated state per rendered frame, between the
+  // two keyframes that bracket the player's frame.
+  const seen = new Set();
+  let previous = -Infinity;
+  let rendered = 0;
+  for (let frame = 1; frame <= FRAMES; frame += 1000 / 60) {
+    const at = Math.floor(frame);
+    const state = replay.sample(at);
+    ensure(state !== null, `frame ${at} must be drawable`);
+    ensure(state.frames === at, `sample frame ${state.frames} must equal ${at}`);
+    ensure(state.smooth === true, "a sampled state must be marked smooth");
+    ensure(
+      Math.abs(state.position.x - at * 0.02) < 1e-6,
+      `the interpolated pose must sit on the recorded path at frame ${at}`
+    );
+    ensure(state.position.x > previous, "the ghost must keep moving between keyframes");
+    previous = state.position.x;
+    seen.add(state);
+    rendered += 1;
+  }
+  ensure(rendered > 5000, `the run must cover a long playback: ${rendered} frames`);
+  ensure(
+    seen.size <= 2,
+    `samples must reuse two scratch states instead of allocating per frame: ${seen.size}`
+  );
+  ensure(
+    rendered < FRAMES / 10,
+    `one state per rendered frame, not per simulated millisecond: ${rendered}`
+  );
+
+  // A 120 Hz display also gets an interpolated pose per frame, not duplicates.
+  let highRate = 0;
+  let highPrevious = -Infinity;
+  for (let frame = FRAMES - 1000; frame <= FRAMES; frame += 1000 / 120) {
+    const state = replay.sample(Math.floor(frame));
+    ensure(state !== null && state.smooth === true, "a 120 Hz sample must be drawable");
+    ensure(state.position.x > highPrevious, "a 120 Hz sample must still advance");
+    highPrevious = state.position.x;
+    highRate += 1;
+  }
+  ensure(highRate > 100, `the 120 Hz pass must cover a real playback: ${highRate}`);
+
+  // Keyframes are sampled like any other frame, so the car never alternates
+  // between a smooth sample and a stored object.
+  const key = replay.sample(FRAMES - 16);
+  ensure(key !== null && key.smooth === true, "a keyframe sample must be smooth");
+  ensure(key.frames === FRAMES - 16, "a keyframe sample must keep its frame");
+
+  // The end of the stream still ends the replay.
+  ensure(replay.sample(FRAMES) !== null, "the final frame must be drawable");
+  ensure(replay.sample(FRAMES + 1) === null, "a frame past the stream must end the replay");
+
+  let backwards = false;
+  try {
+    replay.push(ghostReplayState(FRAMES - 5, 0));
+  } catch (err) {
+    backwards = true;
+  }
+  ensure(backwards, "a backwards state must still be refused");
+
+  // A reset in the recording teleports the car; it must not slide across the map.
+  const jump = new Replay();
+  jump.push(ghostReplayState(0, 0));
+  for (let f = 1; f <= 64; f += 1) {
+    jump.push(ghostReplayState(f, f * 0.02 + (f >= 40 ? 60 : 0)));
+  }
+  const across = jump.sample(44);
+  ensure(across !== null, "a teleport must still be drawable");
+  ensure(across.smooth === false, "a teleport must not be interpolated across");
+  ensure(
+    across.position.x > 59,
+    `a teleport must snap to the recorded pose: ${across.position.x}`
+  );
+});
+
+addTest("Ghost replays are sampled once per rendered frame in play and watch", () => {
+  ensure(
+    bundle.includes("this.keyframeStep = 16"),
+    "the replay buffer must keep one keyframe per display refresh"
+  );
+  ensure(
+    bundle.includes("c.replay.sample(t)"),
+    "play must apply one interpolated sample per frame"
+  );
+  ensure(
+    bundle.includes("t.replay.sample(e)"),
+    "watch must apply one interpolated sample per frame"
+  );
+  ensure(
+    !bundle.includes("c.replay.getFrame(n)"),
+    "play must not replay every simulated millisecond"
+  );
+  ensure(
+    !bundle.includes("numberOfFrames + 1; e <= d; e++)"),
+    "watch must not replay every simulated millisecond"
+  );
+  ensure(
+    bundle.includes('(!0 !== Gw(this, Yv, "f").smooth'),
+    "setCarState must accept a smooth display-rate step as continuous"
+  );
+  const worker = fs.readFileSync(
+    path.join(repoRoot, "simulation_worker.bundle.js"),
+    "utf8"
+  );
+  ensure(
+    worker.includes("(15 & r) === 15"),
+    "the ghost worker must build a state on one step in sixteen"
+  );
+  ensure(
+    worker.includes("e.model.hasFinished() && t.push(a(e, s))"),
+    "the worker must still post the state a ghost finishes on"
+  );
+  ensure(
+    !worker.includes("!e.isPaused && (t.push(a(e)),"),
+    "the ghost worker must not build a state on every step"
+  );
+});
+
 addTest("Repo docs inside shipped directories are not published", () => {
   const buildScript = fs.readFileSync(path.join(repoRoot, "scripts", "build-site.js"), "utf8");
   ensure(

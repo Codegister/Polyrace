@@ -29065,7 +29065,12 @@
                     return;
                 const n = Gw(this, Yv, "f");
                 Vw(this, Yv, e, "f");
-                const i = Gw(this, Yv, "f").frames != n.frames && Gw(this, Yv, "f").frames != n.frames + 1
+                /* A ghost replay now advances one interpolated sample per
+                   rendered frame, so a 16-17 frame step is the normal cadence:
+                   it is only a discontinuity when the state is not marked
+                   smooth, runs backwards, or jumps further than a dropped
+                   stream may. */
+                const i = Gw(this, Yv, "f").frames != n.frames && Gw(this, Yv, "f").frames != n.frames + 1 && (!0 !== Gw(this, Yv, "f").smooth || Gw(this, Yv, "f").frames < n.frames || Gw(this, Yv, "f").frames - n.frames > 64)
                   , r = .001;
                 if (i) {
                     null === (t = Gw(this, kw, "f")) || void 0 === t || t.clear();
@@ -38790,22 +38795,160 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
         };
         bP = new WeakMap;
         const xP = class {
+            /* PolyTrack ghost replay buffer. A ghost's physics still runs at
+               1 kHz in its worker, but one CarState is about 1 KB: keeping
+               every simulated millisecond of a long run held tens of
+               megabytes per ghost and made the renderer apply ~1,000 states a
+               second (16-17 setCarState calls per frame at 60 Hz). Only one
+               state per display refresh is kept, plus the state a run ends
+               on, and the frames in between are interpolated when they are
+               drawn: about 1/16 of the memory and one state per rendered
+               frame. Samples come from two scratch states, so a car never
+               receives the state object it already holds. */
             constructor() {
-                bP.set(this, [])
+                bP.set(this, []),
+                this.loadedFrame = 0,
+                this.keyframeStep = 16,
+                this.scratchA = null,
+                this.scratchB = null,
+                this.scratchFlip = 0
             }
             push(e) {
-                if (AP(this, bP, "f").length > 0) {
-                    if (e.frames != AP(this, bP, "f")[AP(this, bP, "f").length - 1].frames + 1)
+                const t = AP(this, bP, "f");
+                if (t.length > 0) {
+                    if (e.frames <= this.loadedFrame)
                         throw new Error("Car states are not continuous")
                 } else if (e.frames > 0)
                     throw new Error("First frame must be zero");
-                AP(this, bP, "f").push(e)
+                this.loadedFrame = Math.max(this.loadedFrame, e.frames),
+                (0 === t.length || e.frames - t[t.length - 1].frames >= this.keyframeStep) && t.push(e)
             }
             getFrame(e) {
-                return e >= 0 && e < AP(this, bP, "f").length ? AP(this, bP, "f")[e] : null
+                const t = AP(this, bP, "f");
+                let n = 0
+                  , i = t.length - 1;
+                if (i < 0 || e < t[0].frames || e > t[i].frames)
+                    return null;
+                for (; n <= i; ) {
+                    const r = n + i >> 1;
+                    if (t[r].frames === e)
+                        return t[r];
+                    t[r].frames < e ? n = r + 1 : i = r - 1
+                }
+                return null
             }
             getLastFrame() {
-                return 0 == AP(this, bP, "f").length ? new Gp(0) : new Gp(AP(this, bP, "f")[AP(this, bP, "f").length - 1].frames)
+                return new Gp(this.loadedFrame)
+            }
+            sample(e) {
+                const t = AP(this, bP, "f");
+                if (0 === t.length)
+                    return null;
+                if (e <= t[0].frames)
+                    return t[0];
+                if (e > this.loadedFrame)
+                    return null;
+                let n = t[t.length - 1]
+                  , i = n;
+                if (e < n.frames) {
+                    let r = 0
+                      , a = t.length - 1;
+                    for (; a - r > 1; ) {
+                        const s = r + a >> 1;
+                        t[s].frames <= e ? r = s : a = s
+                    }
+                    n = t[r],
+                    i = t[a]
+                }
+                return this.interpolate(n, i, e)
+            }
+            empty(e) {
+                return {
+                    id: e.id,
+                    frames: e.frames,
+                    speedKmh: e.speedKmh,
+                    hasStarted: e.hasStarted,
+                    finishFrames: e.finishFrames,
+                    nextCheckpointIndex: e.nextCheckpointIndex,
+                    hasCheckpointToRespawnAt: e.hasCheckpointToRespawnAt,
+                    position: { x: e.position.x, y: e.position.y, z: e.position.z },
+                    quaternion: { x: e.quaternion.x, y: e.quaternion.y, z: e.quaternion.z, w: e.quaternion.w },
+                    collisionImpulses: e.collisionImpulses,
+                    wheelContact: e.wheelContact,
+                    wheelSuspensionLength: [0, 0, 0, 0],
+                    wheelSuspensionVelocity: e.wheelSuspensionVelocity,
+                    wheelRotation: [0, 0, 0, 0],
+                    wheelDeltaRotation: e.wheelDeltaRotation,
+                    wheelSkidInfo: e.wheelSkidInfo,
+                    wheelPosition: [{ x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }, { x: 0, y: 0, z: 0 }],
+                    wheelQuaternion: [{ x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0, w: 1 }, { x: 0, y: 0, z: 0, w: 1 }],
+                    brakeLightEnabled: e.brakeLightEnabled,
+                    controls: e.controls,
+                    smooth: !0
+                }
+            }
+            slerp(e, t, n, i) {
+                let r = t.x * n.x + t.y * n.y + t.z * n.z + t.w * n.w
+                  , a = n.x
+                  , s = n.y
+                  , o = n.z
+                  , l = n.w;
+                if (r < 0 && (r = -r, a = -a, s = -s, o = -o, l = -l),
+                r > .9995)
+                    return e.x = t.x + (a - t.x) * i,
+                    e.y = t.y + (s - t.y) * i,
+                    e.z = t.z + (o - t.z) * i,
+                    void (e.w = t.w + (l - t.w) * i);
+                const c = Math.acos(r)
+                  , h = Math.sin(c)
+                  , d = Math.sin((1 - i) * c) / h
+                  , u = Math.sin(i * c) / h;
+                e.x = t.x * d + a * u,
+                e.y = t.y * d + s * u,
+                e.z = t.z * d + o * u,
+                e.w = t.w * d + l * u
+            }
+            interpolate(e, t, n) {
+                null == this.scratchA && (this.scratchA = this.empty(e), this.scratchB = this.empty(e));
+                this.scratchFlip = 1 - this.scratchFlip;
+                const i = 0 === this.scratchFlip ? this.scratchA : this.scratchB
+                  , r = t.position.x - e.position.x
+                  , a = t.position.y - e.position.y
+                  , s = t.position.z - e.position.z
+                  , o = r * r + a * a + s * s > 25;
+                let l = o ? 1 : (n - e.frames) / Math.max(1, t.frames - e.frames);
+                l = Math.max(0, Math.min(1, l)),
+                i.id = t.id,
+                i.frames = n,
+                i.speedKmh = e.speedKmh + (t.speedKmh - e.speedKmh) * l,
+                i.hasStarted = t.hasStarted,
+                i.finishFrames = t.finishFrames,
+                i.nextCheckpointIndex = t.nextCheckpointIndex,
+                i.hasCheckpointToRespawnAt = t.hasCheckpointToRespawnAt,
+                i.collisionImpulses = t.collisionImpulses,
+                i.wheelContact = t.wheelContact,
+                i.wheelSuspensionVelocity = t.wheelSuspensionVelocity,
+                i.wheelDeltaRotation = t.wheelDeltaRotation,
+                i.wheelSkidInfo = t.wheelSkidInfo,
+                i.brakeLightEnabled = t.brakeLightEnabled,
+                i.controls = t.controls,
+                i.position.x = e.position.x + r * l,
+                i.position.y = e.position.y + a * l,
+                i.position.z = e.position.z + s * l,
+                this.slerp(i.quaternion, e.quaternion, t.quaternion, l);
+                for (let c = 0; c < 4; c++)
+                    i.wheelSuspensionLength[c] = e.wheelSuspensionLength[c] + (t.wheelSuspensionLength[c] - e.wheelSuspensionLength[c]) * l,
+                    i.wheelRotation[c] = e.wheelRotation[c] + (t.wheelRotation[c] - e.wheelRotation[c]) * l,
+                    i.wheelPosition[c].x = e.wheelPosition[c].x + (t.wheelPosition[c].x - e.wheelPosition[c].x) * l,
+                    i.wheelPosition[c].y = e.wheelPosition[c].y + (t.wheelPosition[c].y - e.wheelPosition[c].y) * l,
+                    i.wheelPosition[c].z = e.wheelPosition[c].z + (t.wheelPosition[c].z - e.wheelPosition[c].z) * l,
+                    this.slerp(i.wheelQuaternion[c], e.wheelQuaternion[c], t.wheelQuaternion[c], l);
+                /* A reset in the recording teleports the car. Sliding it across
+                   the map for one frame looks worse than the jump, so the
+                   teleport keeps the recorded pose and is marked as a
+                   discontinuity (which also clears skid trails and particles). */
+                return i.smooth = !o,
+                i
             }
         }
         ;
@@ -39844,16 +39987,19 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                         if (null != e.car) {
                             if (!e.hasEnded) {
                                 const t = null === (l = wR(this, qI, "f")) || void 0 === l ? void 0 : l.getTime().numberOfFrames;
-                                if (null != t) {
-                                    for (let n = e.car.getTime().numberOfFrames + 1; n <= t; n++) {
-                                        const t = null === (c = e.replay) || void 0 === c ? void 0 : c.replay.getFrame(n);
-                                        if (null == t) {
-                                            e.hasEnded = !0,
-                                            e.car.setVisible(!1);
-                                            break
-                                        }
-                                        e.car.setCarState(t)
-                                    }
+                                if (null != t && t > e.car.getTime().numberOfFrames) {
+                                    /* One interpolated replay sample per rendered frame
+                                       instead of replaying every simulated millisecond
+                                       (16-17 setCarState calls a frame at 60 Hz). A
+                                       sample misses only while the ghost's worker is still
+                                       producing, so the replay ends when that worker has
+                                       released the car, not on a single missed frame. */
+                                    const n = null === (c = e.replay) || void 0 === c ? void 0 : c.replay.sample(t);
+                                    if (null == n)
+                                        null == e.carId && (e.hasEnded = !0,
+                                        e.car.setVisible(!1));
+                                    else
+                                        e.car.setCarState(n)
                                 }
                                 e.car.update(p)
                             }
@@ -50050,7 +50196,7 @@ gN = function(e) {
         nW = function(e) {
             for (const t of rW(this, FF, "f"))
                 if (t.car.getTime().numberOfFrames != e) {
-                    const n = t.replay.getFrame(e);
+                    const n = t.replay.sample(e);
                     null != n && t.car.setCarState(n)
                 }
         }
@@ -50223,12 +50369,10 @@ gN = function(e) {
                 }
                 const h = Math.round(1e3 * rW(this, HF, "f"))
                   , d = Math.min(h, l.numberOfFrames);
-                if ((null === (n = rW(this, QF, "f")) || void 0 === n ? void 0 : n.isDragging) || d < rW(this, FF, "f")[rW(this, OF, "f")].car.getTime().numberOfFrames || d > rW(this, FF, "f")[rW(this, OF, "f")].car.getTime().numberOfFrames + 1e3)
-                    rW(this, MF, "m", nW).call(this, d);
-                else {
-                    for (let e = rW(this, FF, "f")[rW(this, OF, "f")].car.getTime().numberOfFrames + 1; e <= d; e++)
-                        rW(this, MF, "m", nW).call(this, e)
-                }
+                /* One interpolated replay sample per rendered frame. The buffer
+                   holds display-rate keyframes, so the old loop over every
+                   millisecond only re-applied the same 16-17 states per frame. */
+                rW(this, MF, "m", nW).call(this, d);
                 null != rW(this, QF, "f") && (rW(this, QF, "f").time = rW(this, FF, "f")[rW(this, OF, "f")].car.getTime(),
                 rW(this, QF, "f").loadedTime = l),
                 null === (i = rW(this, qF, "f")) || void 0 === i || i.update(rW(this, FF, "f")[rW(this, OF, "f")].car.getControls()),
