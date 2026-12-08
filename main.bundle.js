@@ -29071,14 +29071,22 @@
                    smooth, runs backwards, or jumps further than a dropped
                    stream may. */
                 const i = Gw(this, Yv, "f").frames != n.frames && Gw(this, Yv, "f").frames != n.frames + 1 && (!0 !== Gw(this, Yv, "f").smooth || Gw(this, Yv, "f").frames < n.frames || Gw(this, Yv, "f").frames - n.frames > 64)
-                  , r = .001;
+                  , r = !0 === Gw(this, Yv, "f").smooth ? Math.min(.032, .001 * Math.max(1, Gw(this, Yv, "f").frames - n.frames)) : .001;
                 if (i) {
                     null === (t = Gw(this, kw, "f")) || void 0 === t || t.clear();
                     for (const e of Gw(this, bw, "f"))
                         e.clear()
                 }
-                if (this.getTime().numberOfFrames % 10 == 0 && Gw(this, Dv, "m", Iw).call(this, .01),
-                i || !n.controls.reset && Gw(this, Yv, "f").controls.reset) {
+                if (!0 === Gw(this, Yv, "f").smooth) {
+                    /* A sampled ghost state covers several simulated
+                       milliseconds: tick the skid and dust cooldown once per
+                       10 ms it covers so ghost marks keep their density. */
+                    const s = Math.min(4, Math.max(1, Math.round((Gw(this, Yv, "f").frames - n.frames) / 10)));
+                    for (let o = 0; o < s; o++)
+                        Gw(this, Dv, "m", Iw).call(this, .01)
+                } else
+                    this.getTime().numberOfFrames % 10 == 0 && Gw(this, Dv, "m", Iw).call(this, .01);
+                if (i || !n.controls.reset && Gw(this, Yv, "f").controls.reset) {
                     Gw(this, jv, "f").reset(this.getPosition(), this.getQuaternion(), this.getSpeedKmh()),
                     Gw(this, Qv, "f").reset(this.getPosition(), this.getQuaternion(), this.getSpeedKmh());
                     for (const e of Gw(this, nw, "f"))

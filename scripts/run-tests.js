@@ -444,6 +444,14 @@ addTest("Ghost replays are sampled once per rendered frame in play and watch", (
     bundle.includes('(!0 !== Gw(this, Yv, "f").smooth'),
     "setCarState must accept a smooth display-rate step as continuous"
   );
+  ensure(
+    bundle.includes("tick the skid and dust cooldown"),
+    "a sampled ghost must keep its skid marks at the same density"
+  );
+  ensure(
+    bundle.includes('Math.min(.032, .001 * Math.max(1, Gw(this, Yv, "f").frames - n.frames))'),
+    "a sampled ghost must age sound and collision cooldowns in simulated time"
+  );
   const worker = fs.readFileSync(
     path.join(repoRoot, "simulation_worker.bundle.js"),
     "utf8"
