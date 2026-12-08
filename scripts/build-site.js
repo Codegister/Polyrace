@@ -18,6 +18,7 @@ const PUBLIC_ENTRIES = [
   "perf.js",
   "track-stream.js",
   "perf-ab.js",
+  "replay-diag.js",
   "main.bundle.js",
   "simulation_worker.bundle.js",
   "error_screen.bundle.js",

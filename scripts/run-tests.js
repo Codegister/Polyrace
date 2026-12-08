@@ -244,12 +244,17 @@ addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
 
 // The shipped replay buffer, extracted from the bundle so the real decimation
 // and interpolation code runs rather than a copy of it.
-function ghostReplayFixture() {
-  const start = bundle.indexOf("const xP = class {");
-  ensure(start !== -1, "the ghost replay buffer must be in the bundle");
+function ghostReplayFixture(diag) {
+  const start = bundle.indexOf("const ghostStateBytes = function(e) {");
+  ensure(start !== -1, "the ghost replay size estimate must be in the bundle");
+  ensure(
+    bundle.indexOf("const xP = class {") > start,
+    "the ghost replay buffer must follow its size estimate"
+  );
   const end = bundle.indexOf("var kP = i(4804)", start);
   ensure(end !== -1, "the end of the ghost replay buffer is missing");
   const sandbox = {};
+  if (diag) sandbox.window = { PolyTrackReplayDiag: diag };
   vm.runInNewContext(
     [
       "var bP = new WeakMap();",
@@ -468,6 +473,178 @@ addTest("Ghost replays are sampled once per rendered frame in play and watch", (
     !worker.includes("!e.isPaused && (t.push(a(e)),"),
     "the ghost worker must not build a state on every step"
   );
+});
+
+addTest("A ghost keeps the state it finishes on, even between keyframes", () => {
+  const sandbox = ghostReplayFixture();
+  const Replay = sandbox.__Replay;
+  const replay = new Replay();
+  replay.push(ghostReplayState(0, 0));
+  for (let f = 1; f <= 96; f += 1) replay.push(ghostReplayState(f, f * 0.02));
+  ensure(
+    replay.stats().keyframes === 7,
+    `one keyframe per 16 ms: ${replay.stats().keyframes}`
+  );
+
+  // A real run finishes on an arbitrary frame, not on a keyframe boundary. The
+  // finish state carries the exact last pose and finishFrames; dropping it would
+  // freeze the ghost short of the line and swallow its finish transition.
+  const finish = ghostReplayState(100, 2);
+  finish.finishFrames = 100;
+  replay.push(finish);
+  const stats = replay.stats();
+  ensure(stats.frames === 100, `loaded frame: ${stats.frames}`);
+  ensure(
+    stats.keyframes === 8,
+    `the state a ghost finishes on must be kept: ${stats.keyframes}`
+  );
+  const at = replay.sample(100);
+  ensure(at !== null && at.finishFrames === 100, "a sampled finish must keep finishFrames");
+  ensure(Math.abs(at.position.x - 2) < 1e-9, `the finish pose: ${at.position.x}`);
+
+  // And it must not be kept twice when the finish does land on a keyframe.
+  const aligned = new Replay();
+  aligned.push(ghostReplayState(0, 0));
+  for (let f = 1; f <= 32; f += 1) aligned.push(ghostReplayState(f, f * 0.02));
+  const last = ghostReplayState(48, 0.96);
+  last.finishFrames = 48;
+  aligned.push(last);
+  ensure(
+    aligned.stats().keyframes === 4,
+    `an aligned finish must be stored once: ${aligned.stats().keyframes}`
+  );
+});
+
+addTest("The replay buffer reports keyframes, bytes and applied samples", () => {
+  const registered = [];
+  const sandbox = ghostReplayFixture({
+    register: (replay) => {
+      registered.push(replay);
+      return true;
+    }
+  });
+  const Replay = sandbox.__Replay;
+  const replay = new Replay();
+  ensure(
+    registered.length === 1 && registered[0] === replay,
+    "the buffer must register itself with PolyTrackReplayDiag"
+  );
+  replay.push(ghostReplayState(0, 0));
+  for (let f = 1; f <= 32; f += 1) replay.push(ghostReplayState(f, f * 0.02));
+  const stats = replay.stats();
+  ensure(stats.frames === 32, `loaded frames: ${stats.frames}`);
+  ensure(stats.keyframes === 3, `keyframes: ${stats.keyframes}`);
+  ensure(stats.retained > 0, "the retained-byte estimate must be counted");
+  ensure(
+    stats.retained / stats.keyframes > 400,
+    `the estimate must include the nested wheel and contact objects: ${stats.retained}`
+  );
+
+  replay.sample(8);
+  replay.sample(33);
+  const after = replay.stats();
+  ensure(
+    after.calls === 2 && after.applied === 1 && after.misses === 1,
+    `sample accounting: ${JSON.stringify(after)}`
+  );
+
+  replay.push(ghostReplayState(48, 60));
+  replay.sample(40);
+  ensure(replay.stats().snaps === 1, "a teleport sample must count as a snap");
+
+  // Without the diagnostic the buffer must not pay for the size model.
+  const plain = new (ghostReplayFixture().__Replay)();
+  plain.push(ghostReplayState(0, 0));
+  ensure(plain.stats().retained === 0, "no size estimate without ?replaydiag=1");
+});
+
+addTest("The ghost replay diagnostic is shipped, opt-in and reports the savings", () => {
+  const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
+  ensure(
+    html.includes('src="./replay-diag.js"'),
+    "index.html must load replay-diag.js"
+  );
+  ensure(
+    html.indexOf("./replay-diag.js") < html.indexOf("./main.bundle.js"),
+    "replay-diag.js must load before the game creates its replay buffers"
+  );
+  const buildScript = fs.readFileSync(
+    path.join(repoRoot, "scripts", "build-site.js"),
+    "utf8"
+  );
+  ensure(
+    buildScript.includes('"replay-diag.js"'),
+    "build-site.js must publish replay-diag.js"
+  );
+  ensure(
+    bundle.includes("window.PolyTrackReplayDiag.register(this)"),
+    "the replay buffer must register with the diagnostic"
+  );
+
+  const src = fs.readFileSync(path.join(repoRoot, "replay-diag.js"), "utf8");
+  ensure(src.includes("replaydiag"), "the diagnostic must be behind ?replaydiag=1");
+  ensure(
+    src.includes("if (!enabled) return;"),
+    "the diagnostic must be inert without its URL flag"
+  );
+
+  const sandbox = { location: { search: "?replaydiag=1" } };
+  sandbox.window = sandbox;
+  vm.runInNewContext(src, sandbox);
+  const api = sandbox.PolyTrackReplayDiag;
+  ensure(api, "the diagnostic must expose PolyTrackReplayDiag when enabled");
+
+  const state = {
+    frames: 960,
+    keyframes: 61,
+    retained: 73200,
+    calls: 62,
+    applied: 60,
+    snaps: 1,
+    misses: 2
+  };
+  const replay = { stats: () => state };
+  ensure(api.register(replay) === true, "a replay must register");
+  ensure(api.register(replay) === true, "registering twice must be idempotent");
+  const live = api.stats();
+  ensure(live.memory.ghosts === 1, `live ghosts: ${live.memory.ghosts}`);
+  ensure(live.memory.keyframes === 61, `keyframes: ${live.memory.keyframes}`);
+  ensure(
+    live.memory.retainedBytes === 73200,
+    `retained: ${live.memory.retainedBytes}`
+  );
+
+  const prev = {
+    frames: 0,
+    keyframes: 0,
+    retained: 0,
+    calls: 0,
+    applied: 0,
+    snaps: 0,
+    misses: 0
+  };
+  const r = api._rates([{ prev, next: state }], 60, 1);
+  ensure(r.simMs === 960, `simMs: ${r.simMs}`);
+  ensure(r.applied === 60, `applied: ${r.applied}`);
+  ensure(r.perFrame === 1, `states/frame: ${r.perFrame}`);
+  ensure(r.oldPerFrame === 16, `old states/frame: ${r.oldPerFrame}`);
+  ensure(r.savedTimes === 16, `fewer: ${r.savedTimes}`);
+
+  const mem = api._memory([state]);
+  ensure(mem.bytesPerState === 1200, `bytes per state: ${mem.bytesPerState}`);
+  ensure(mem.oldBytes === 960 * 1200, `old bytes: ${mem.oldBytes}`);
+  ensure(mem.savedPct > 90, `saved pct: ${mem.savedPct}`);
+
+  const json = JSON.parse(api.exportJSON());
+  ensure(json.harness === "polytrack-replay-diag/1", "the export must be tagged");
+  ensure(json.live.length === 1, "the export must carry the live replay");
+  ensure(json.memory.retainedBytes === 73200, "the export must carry the memory estimate");
+  ensure(json.totals.simMs === 0, "no window ran without requestAnimationFrame");
+
+  const off = { location: { search: "" } };
+  off.window = off;
+  vm.runInNewContext(src, off);
+  ensure(off.PolyTrackReplayDiag === undefined, "no API without ?replaydiag=1");
 });
 
 addTest("Repo docs inside shipped directories are not published", () => {

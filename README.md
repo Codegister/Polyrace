@@ -64,6 +64,7 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | `perf.js` | Adaptive render-resolution governor (pixel ratio only, with an on-screen badge). |
 | `track-stream.js` | Streams track geometry ahead of the car, loading each part once. |
 | `perf-ab.js` | Opt-in (`?perfab=1`) real-device A/B harness: frame time, dropped frames, WebGL counts. |
+| `replay-diag.js` | Opt-in (`?replaydiag=1`) ghost replay diagnostic: keyframes kept, retained bytes, states applied per frame. |
 | `scripts/build-site.js` | Assembles the clean deployable site in `dist/`. |
 | `multiplayer/` | Live multiplayer: invite-code rooms, presence, state streaming (see `MULTIPLAYER.md`). |
 | `worker/index.js` | Worker fetch handler that serves `dist/` via the `ASSETS` binding. |
@@ -228,6 +229,43 @@ The change is working when B shows far fewer `gl.instancesMean` and
 `trianglesMean` with the same `callsMean`, and its last minute does not degrade
 relative to its first (`trend.fpsRatio` near 1.0). See the notes in the panel
 and the run procedure in the final report.
+
+---
+
+## Ghost replay diagnostic
+
+`replay-diag.js` is an opt-in read-out for the ghost replay change: the 1 kHz
+physics is unchanged, but the page now keeps one `CarState` per 16 simulated
+milliseconds and draws one interpolated state per rendered frame instead of
+1,000 states a second. It is inert unless the page is opened with
+`?replaydiag=1`.
+
+| URL | What it shows |
+| --- | --- |
+| `/?replaydiag=1` | while racing a ghost, then while watching it |
+| `/?replaydiag=1&perfab=1` | together with the frame-time harness |
+
+The panel sits top-left and can be collapsed. Per second while a ghost replay
+is live it shows:
+
+* `kept` — the estimated bytes of the keyframes the buffer retains;
+* `old` — the same states stored at 1 kHz for the same recorded span, and the
+  percentage saved (about 94% at one keyframe per 16 ms);
+* `sim` — simulated milliseconds the ghost produced per second (about 1,000);
+  `states` — samples applied per second; `states/frame` should be about 1.00 and
+  `× fewer` about 16×;
+* `misses` — samples the ghost worker had not produced yet (want 0; a rising
+  count means the worker is behind the player); `snaps` — teleports or
+  rewind/scrub jumps applied as discontinuities.
+
+`Copy JSON` / `Download` export the session: `memory` (keyframes,
+`retainedBytes`, `oldBytes`, `savedPct`, `bytesPerState`), `totals` (`simMs`,
+`applied`, `misses`, `snaps`), the live per-replay counters and one `windows[]`
+entry per second (`simMs`, `applied`, `perFrame`, `savedTimes`).
+
+The byte figures are an estimate of retained replay data (numbers/booleans 8,
+strings 2 per character, 8 per property), because iOS Safari has no heap API;
+both figures use the same per-state model, so the ratio is the comparable part.
 
 ---
 

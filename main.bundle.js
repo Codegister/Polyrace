@@ -38802,6 +38802,21 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
             return "m" === n ? i : "a" === n ? i.call(e) : i ? i.value : t.get(e)
         };
         bP = new WeakMap;
+        /* Estimated retained bytes of one replay state for the opt-in replay
+           diagnostic (?replaydiag=1): numbers and booleans 8, strings 2 per
+           character, plus 8 per property, arrays add their slots. Only called
+           when the diagnostic registered, so the game pays nothing without it. */
+        const ghostStateBytes = function(e) {
+            if (null == e || "object" != typeof e)
+                return 0;
+            let t = 0;
+            for (const n in e) {
+                const i = e[n];
+                t += 8,
+                null != i && "object" == typeof i ? Array.isArray(i) ? (t += 24 + 8 * i.length, t += ghostStateBytes(i)) : t += ghostStateBytes(i) : "string" == typeof i ? t += 2 * i.length : t += 8
+            }
+            return t
+        };
         const xP = class {
             /* PolyTrack ghost replay buffer. A ghost's physics still runs at
                1 kHz in its worker, but one CarState is about 1 KB: keeping
@@ -38819,7 +38834,14 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                 this.keyframeStep = 16,
                 this.scratchA = null,
                 this.scratchB = null,
-                this.scratchFlip = 0
+                this.scratchFlip = 0,
+                this.kept = 0,
+                this.retained = 0,
+                this.samples = 0,
+                this.applied = 0,
+                this.snaps = 0,
+                this.misses = 0,
+                this.diag = "undefined" != typeof window && !!window.PolyTrackReplayDiag && (window.PolyTrackReplayDiag.register(this), !0)
             }
             push(e) {
                 const t = AP(this, bP, "f");
@@ -38829,7 +38851,12 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                 } else if (e.frames > 0)
                     throw new Error("First frame must be zero");
                 this.loadedFrame = Math.max(this.loadedFrame, e.frames),
-                (0 === t.length || e.frames - t[t.length - 1].frames >= this.keyframeStep) && t.push(e)
+                /* One keyframe per display refresh, and always the state a run
+                   ends on: a finish usually lands between two keyframes, and
+                   dropping it would lose the last pose and its finish time. */
+                (0 === t.length || e.frames - t[t.length - 1].frames >= this.keyframeStep || null != e.finishFrames && e.frames > t[t.length - 1].frames) && (t.push(e),
+                this.kept++,
+                this.diag && (this.retained += ghostStateBytes(e)))
             }
             getFrame(e) {
                 const t = AP(this, bP, "f");
@@ -38848,14 +38875,27 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
             getLastFrame() {
                 return new Gp(this.loadedFrame)
             }
+            /* Counters read by the opt-in replay diagnostic (?replaydiag=1). */
+            stats() {
+                return {
+                    frames: this.loadedFrame,
+                    keyframes: this.kept,
+                    retained: this.retained,
+                    calls: this.samples,
+                    applied: this.applied,
+                    snaps: this.snaps,
+                    misses: this.misses
+                }
+            }
             sample(e) {
                 const t = AP(this, bP, "f");
-                if (0 === t.length)
-                    return null;
+                if (this.samples++,
+                0 === t.length || e > this.loadedFrame)
+                    return this.misses++,
+                    null;
                 if (e <= t[0].frames)
-                    return t[0];
-                if (e > this.loadedFrame)
-                    return null;
+                    return this.applied++,
+                    t[0];
                 let n = t[t.length - 1]
                   , i = n;
                 if (e < n.frames) {
@@ -38868,7 +38908,10 @@ var KT, qT, YT, XT, ZT, JT, $T, eC, tC, nC, iC, rC, aC, sC, oC, lC, cC, hC, dC, 
                     n = t[r],
                     i = t[a]
                 }
-                return this.interpolate(n, i, e)
+                const r = this.interpolate(n, i, e);
+                return this.applied++,
+                r.smooth || this.snaps++,
+                r
             }
             empty(e) {
                 return {

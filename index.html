@@ -114,6 +114,10 @@
              frames and WebGL counts; inert otherwise. Must load before any
              bundle creates a WebGL context. -->
         <script defer="defer" src="./perf-ab.js"></script>
+        <!-- Opt-in ghost replay diagnostic (?replaydiag=1): keyframes kept,
+             memory estimate and states applied per frame; inert otherwise.
+             Must load before main.bundle.js creates replay buffers. -->
+        <script defer="defer" src="./replay-diag.js"></script>
         <!-- Multiplayer: the worker tap must run before the game bundles. -->
         <script defer="defer" src="./multiplayer/shim.js"></script>
         <script defer="defer" src="./main.bundle.js"></script>
