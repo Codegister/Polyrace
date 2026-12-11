@@ -218,7 +218,9 @@ addTest("The in-game loading bar credits the author", () => {
 
 addTest("The car stripe texture is shared across cars", () => {
   ensure(
-    bundle.includes("const stripeTextureCache=new Map;Oe=function(e,t){"),
+    bundle.includes(
+      "const stripeTextureCache=window.PolyTrackStripeTextures||(window.PolyTrackStripeTextures=new Map)"
+    ),
     "createTexture must cache the pattern texture instead of building a 2048x2048 one per car"
   );
   ensure(
@@ -230,7 +232,7 @@ addTest("The car stripe texture is shared across cars", () => {
     "the shared texture must outlive the car that built it"
   );
   ensure(
-    bundle.includes("stripeTextureCache.clear()"),
+    bundle.includes("window.PolyTrackStripeTextures&&window.PolyTrackStripeTextures.clear()"),
     "a lost WebGL context must drop the cached textures"
   );
 });
