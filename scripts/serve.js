@@ -64,7 +64,7 @@ const quarantinePromise = import(
   require("url").pathToFileURL(path.join(__dirname, "..", "worker", "leaderboard-quarantine.mjs")).href
 );
 const v6Promise = import(
-  require("url").pathToFileURL(path.join(__dirname, "..", "api-v6.mjs")).href
+  require("url").pathToFileURL(path.join(__dirname, "..", "worker", "api-v6.mjs")).href
 );
 
 function proxyApi(req, res) {
@@ -82,6 +82,36 @@ function proxyApi(req, res) {
       const quarantined = policy.parseQuarantine(quarantineModule.default);
       const body = Buffer.concat(chunks);
       const apiPath = url.pathname.slice("/api".length);
+      const relayBase = `http://localhost:${port}`;
+      if (apiPath.startsWith("/v6/trackOfTheWeek/track/") || apiPath.startsWith("/v6/trackOfTheWeek/image/")) {
+        const v6 = await v6Promise;
+        const params = new URLSearchParams(url.search);
+        if (!params.has("version")) params.set("version", "0.6.3");
+        const target = `https://vps.kodub.com${apiPath}?${params.toString()}`;
+        try {
+          const upstream = await fetch(target, {
+            method: req.method,
+            headers: {
+              origin: "https://app-polytrack.kodub.com",
+              referer: "https://app-polytrack.kodub.com/",
+              accept: "*/*",
+            },
+          });
+          const buf = Buffer.from(await upstream.arrayBuffer());
+          res.writeHead(upstream.status, {
+            "content-type":
+              upstream.headers.get("content-type") || "application/octet-stream",
+            "cache-control": "no-store",
+            "content-length": buf.length,
+            "access-control-allow-origin": "*",
+          });
+          return res.end(buf);
+        } catch (e) {
+          return send(res, 502, "Upstream unavailable", {
+            "content-type": "text/plain; charset=utf-8",
+          });
+        }
+      }
       if (apiPath.startsWith("/v6/")) {
         const v6 = await v6Promise;
         const result = await v6.handleV6Request({
@@ -89,8 +119,8 @@ function proxyApi(req, res) {
           search: url.search,
           method: req.method,
           bodyText: body.toString("utf8"),
-          apiOrigin: API_ORIGIN,
           fetchImpl: fetch,
+          relayBase,
         });
         if (result.json !== undefined) {
           const payload = Buffer.from(JSON.stringify(result.json));
@@ -102,7 +132,7 @@ function proxyApi(req, res) {
           return res.end(payload);
         }
         return send(res, result.status, result.text || "", {
-          "content-type": "text/plain; charset=utf-8",
+          "content-type": result.contentType || "text/plain; charset=utf-8",
         });
       }
 

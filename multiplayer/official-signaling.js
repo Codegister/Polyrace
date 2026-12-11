@@ -153,6 +153,15 @@
     }
     if (!message || typeof message !== "object") return;
 
+    // The official server answers its own keep-alive. Do the same locally so
+    // the invite and join sockets do not time out while the relay is quiet.
+    if (message.type === "ping") {
+      this.emit("message", {
+        data: JSON.stringify({ version: "0.6.3", type: "pong" }),
+      });
+      return;
+    }
+
     if (this.role === "host" && message.type === "createInvite") {
       this.createInvite(message);
       return;

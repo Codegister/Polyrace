@@ -89,6 +89,12 @@
                 line-height: 1.2;
                 letter-spacing: 1px;
             }
+            /* The board now reads verified runs only, so the toggle that would
+               reveal pending and invalid rows has nothing to switch. Hide it
+               instead of leaving a control that cannot change the list. */
+            #ui .leaderboard-ui > .button-wrapper > .button.only-verified {
+                display: none;
+            }
             #boot-noscript {
                 margin: 0;
                 padding: 24px;
@@ -103,7 +109,7 @@
              on the web it needs this element and its WASM file in ./assets. -->
         <script type="module" src="./jeep-esm/jeep-sqlite.js"></script>
         <!-- Resolves the API base before the game starts: `/api/` on the
-             Worker/preview, the public backend on static hosts. -->
+             Worker/preview, the verified-only relay on static hosts. -->
         <script src="./api-base.js"></script>
         <!-- Adaptive render resolution: must load before the game reads the
              pixel ratio, and before any bundle creates a renderer. -->

@@ -216,22 +216,21 @@ addTest("The in-game loading bar credits the author", () => {
   );
 });
 
-addTest("The car stripe texture is shared across cars", () => {
+addTest("Each car owns and disposes its pattern texture", () => {
   ensure(
-    bundle.includes("const stripeTextureCache=new Map;Oe=function(e,t){"),
-    "createTexture must cache the pattern texture instead of building a 2048x2048 one per car"
+    bundle.includes(
+      'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+    ),
+    "createTexture must build a texture for the car that asks for it"
   );
   ensure(
-    bundle.includes("stripeTextureCache.has(t)"),
-    "a second car with the same pattern must reuse the cached texture"
+    !bundle.includes("PolyTrackStripeTextures") &&
+      !bundle.includes("stripeTextureCache"),
+    "pattern textures must not be kept in a shared cache; the garage previews every pattern and the cache holds 16 x 2048x2048 canvases, which crashes iOS Safari"
   );
   ensure(
-    bundle.includes("return i.dispose=function(){},stripeTextureCache.set(t,i),i}"),
-    "the shared texture must outlive the car that built it"
-  );
-  ensure(
-    bundle.includes("stripeTextureCache.clear()"),
-    "a lost WebGL context must drop the cached textures"
+    bundle.includes('(0,l.gn)(this,Se,"f").dispose()'),
+    "a car must dispose its pattern texture so the next preview can reuse the memory"
   );
 });
 

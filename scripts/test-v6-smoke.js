@@ -1,11 +1,11 @@
 #!/usr/bin/env node
-/* Small 0.6.3 deploy smoke test.
+/* 0.6.3 deploy smoke test.
  *
  * This runs after `npm run build` in the GitHub Pages workflow. It checks the
- * deployed files and the parts of the deploy we own: the static API base, the
- * v6-to-v5 translation, and the page wiring for the lag helpers and custom
- * multiplayer. It deliberately does not run the old 0.5.2 suite, which targets
- * a different bundle.
+ * deployed files and the parts of the deploy we own: the API base, the official
+ * v6 proxy and its verified-only leaderboard rule, and the page wiring for the
+ * lag helpers and custom multiplayer. It deliberately does not run the old
+ * 0.5.2 suite, which targets a different bundle.
  */
 const fs = require("fs");
 const path = require("path");
@@ -48,11 +48,13 @@ function distFile(relativePath) {
       "terms.html",
       "main.bundle.js",
       "api-base.js",
-      "api-v6.mjs",
-      "api-v6-client.js",
     ]) {
       must(fs.existsSync(distFile(file)), `missing dist/${file}`);
     }
+    must(
+      !fs.existsSync(distFile("api-v6-client.js")),
+      "the old v5 translation shim must not ship"
+    );
   });
 
   await check("api-base.js loads before main.bundle.js", () => {
@@ -64,26 +66,27 @@ function distFile(relativePath) {
     must(baseAt < mainAt, "api-base.js must load before main.bundle.js");
   });
 
-  await check("api-base.js maps static hosts to the shim", () => {
+  await check("api-base.js maps static hosts to the official relay", () => {
     const source = read("api-base.js");
     const sandbox = {
-      location: { hostname: "htmlunblockedgames.github.io" },
+      location: { hostname: "codegister.github.io" },
       console: { error() {} },
     };
     vm.runInNewContext(source, sandbox);
     const resolve = sandbox.__POLYTRACK_RESOLVE_API_BASE__;
     must(typeof resolve === "function", "resolve function is not exposed");
+    const relay = resolve("codegister.github.io");
     must(
-      resolve("htmlunblockedgames.github.io") === "./api/",
-      "GitHub Pages must use ./api/ and the shim"
+      /^https:\/\/[^/]+\/api\/$/.test(relay),
+      `GitHub Pages must use the public relay, got ${relay}`
     );
     must(
-      sandbox.__POLYTRACK_API_BASE__ === "./api/",
-      "the loaded page must set ./api/ on GitHub Pages"
+      !/preview/i.test(relay),
+      `the relay must be a published host, not a preview: ${relay}`
     );
     must(
-      sandbox.__POLYTRACK_STATIC_HOST__ === true,
-      "the shim flag must be on for GitHub Pages"
+      sandbox.__POLYTRACK_API_BASE__ === relay,
+      "the loaded page must set the relay on GitHub Pages"
     );
     must(resolve("localhost") === "/api/", "localhost must use /api/");
     must(
@@ -93,51 +96,174 @@ function distFile(relativePath) {
     );
   });
 
-  const v6 = await import(pathToFileURL(path.join(root, "api-v6.mjs")).href);
+  const v6 = await import(
+    pathToFileURL(path.join(root, "worker", "api-v6.mjs")).href
+  );
 
-  await check("api-v6.mjs translates v6 leaderboard reads", () => {
-    must(v6.isV6Path("/v6/leaderboard"), "isV6Path does not accept /v6/");
-    const out = v6.translateV6Request(
-      "/v6/leaderboard",
-      "?trackId=abc&onlyVerified=true",
-      "GET",
-      ""
-    );
-    must(out.path === "/leaderboard", `wrong path: ${out.path}`);
-    const params = new URLSearchParams(out.search || "");
-    must(params.get("version") === "0.5.2", "missing v5 version");
+  await check("v6 reads target the official server, never the 0.5.2 backend", () => {
+    const source = read("worker/api-v6.mjs");
     must(
-      params.get("onlyVerified") === "false",
-      "onlyVerified must be forced off for the old backend"
+      source.includes("https://vps.kodub.com"),
+      "the official API origin is missing"
     );
-    must(params.get("trackId") === "abc", "trackId was not kept");
+    must(
+      !source.includes("polytrack-backend") &&
+        !source.includes("htmlunblockedgames"),
+      "the v6 path must not fall back to the old backend"
+    );
+    must(v6.isV6Path("/v6/leaderboard"), "isV6Path does not accept /v6/");
+    const query = new URLSearchParams(
+      v6.officialQuery(
+        "/v6/leaderboard",
+        "?trackId=abc&onlyVerified=false&amount=20"
+      )
+    );
+    must(query.get("onlyVerified") === "true", "onlyVerified must be forced on");
+    must(query.get("version") === "0.6.3", "the official version is missing");
+    must(query.get("trackId") === "abc", "trackId was not kept");
   });
 
-  await check("api-v6.mjs translates v6 leaderboard uploads", () => {
+  await check("only verified rows reach the game", () => {
+    const payload = {
+      total: 5,
+      entries: [
+        { id: 1, verifiedState: 0 },
+        { id: 2, verifiedState: 1 },
+        { id: 3, verifiedState: 2 },
+        { id: 4, verifiedState: 3 },
+        { id: 5, verifiedState: 4 },
+        { id: 6 },
+      ],
+      userEntry: { id: 3, verifiedState: 2 },
+    };
+    const kept = v6.keepVerifiedEntries(payload);
+    must(kept.entries.length === 1 && kept.entries[0].id === 2, "only state 1 may stay");
+    must(kept.userEntry === null, "an unverified user entry must be dropped");
+    must(
+      v6.handleV6Request &&
+        v6.officialQuery("/v6/leaderboardUserEntry", "?trackId=abc").includes(
+          "onlyVerified=true"
+        ),
+      "the user-entry read must ask for verified runs too"
+    );
+  });
+
+  await check("v6 requests forward the official origin and filter the reply", async () => {
+    const calls = [];
+    const fakeFetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response(
+        JSON.stringify({
+          total: 2,
+          entries: [
+            { id: 7, verifiedState: 1, frames: 22123 },
+            { id: 8, verifiedState: 0, frames: 9 },
+          ],
+          userEntry: null,
+        }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "?trackId=abc&onlyVerified=false",
+      method: "GET",
+      bodyText: "",
+      fetchImpl: fakeFetch,
+    });
+    must(result.status === 200 && result.json, "no JSON result");
+    must(result.json.entries.length === 1, "an unverified row was served");
+    const target = new URL(calls[0].url);
+    must(
+      target.origin === "https://vps.kodub.com",
+      `wrong upstream: ${target.origin}`
+    );
+    must(target.searchParams.get("onlyVerified") === "true", "filter lost");
+    must(
+      calls[0].init.headers.origin === "https://app-polytrack.kodub.com",
+      "the official origin header is missing"
+    );
+  });
+
+  await check("a short upstream failure is retried for reads", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      if (calls === 1) return new Response("busy", { status: 503 });
+      return new Response(
+        JSON.stringify({ total: 1, entries: [{ id: 9, verifiedState: 1 }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "?trackId=abc",
+      method: "GET",
+      bodyText: "",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 2, `expected one retry, got ${calls} calls`);
+    must(result.status === 200 && result.json, "the retry did not recover");
+  });
+
+  await check("an upload is not retried", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      return new Response("busy", { status: 503 });
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "",
+      method: "POST",
+      bodyText: "version=0.6.3",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 1, `an upload ran ${calls} times`);
+    must(result.status === 503, `upload status changed to ${result.status}`);
+  });
+
+  await check("v6 uploads pass through for official verification", async () => {
+    const calls = [];
+    const fakeFetch = async (url, init) => {
+      calls.push({ url, init });
+      return new Response("{}", {
+        status: 200,
+        headers: { "content-type": "application/json" },
+      });
+    };
     const body = new URLSearchParams({
+      version: "0.6.3",
       trackId: "abc",
-      userToken: "token",
+      userToken: "t",
       nickname: "Racer",
-      carStyle: "AAAA",
       frames: "10",
       recording: "BBBB",
     }).toString();
-    const out = v6.translateV6Request(
-      "/v6/leaderboard",
-      "",
-      "POST",
-      body
-    );
-    must(out.path === "/leaderboard", `wrong path: ${out.path}`);
-    const params = new URLSearchParams(out.body || "");
-    must(params.get("version") === "0.5.2", "missing v5 version");
-    must(params.get("name") === "Racer", "nickname was not renamed to name");
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "",
+      method: "POST",
+      bodyText: body,
+      fetchImpl: fakeFetch,
+    });
+    must(result.status === 200, `upload failed: ${result.status}`);
+    must(calls[0].init.method === "POST", "upload was not a POST");
+    must(calls[0].init.body === body, "upload body changed");
     must(
-      params.get("carColors") === v6.DEFAULT_CAR_COLORS,
-      "carStyle was not replaced with carColors"
+      calls[0].init.headers["content-type"] ===
+        "application/x-www-form-urlencoded",
+      "upload content type changed"
     );
-    must(!params.has("nickname"), "nickname must not reach the old backend");
-    must(!params.has("carStyle"), "carStyle must not reach the old backend");
+    const target = new URL(calls[0].url);
+    must(
+      !target.searchParams.has("onlyVerified"),
+      "the read filter must not be added to an upload"
+    );
+    must(
+      calls[0].init.headers.origin === "https://app-polytrack.kodub.com",
+      "the upload is not attributed to the official server"
+    );
   });
 
   await check("page loads the lag helpers and official multiplayer bridge", () => {
@@ -153,17 +279,12 @@ function distFile(relativePath) {
     ];
     const mainAt = html.indexOf('src="./main.bundle.js');
     must(mainAt >= 0, "main.bundle.js is missing from the page");
-
     for (const file of beforeMain) {
-      must(
-        fs.existsSync(distFile(file)),
-        `missing dist/${file}`
-      );
+      must(fs.existsSync(distFile(file)), `missing dist/${file}`);
       const at = html.indexOf(`src="./${file}`);
       must(at >= 0, `page does not load ${file}`);
       must(at < mainAt, `${file} must load before main.bundle.js`);
     }
-
     for (const file of [
       "multiplayer/single-instance.js",
       "multiplayer/shim.js",
@@ -174,6 +295,27 @@ function distFile(relativePath) {
         !html.includes(file),
         `the custom multiplayer file ${file} must not load`
       );
+    }
+  });
+
+  await check("the pending/invalid toggle is hidden", () => {
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      /#ui \.leaderboard-ui > \.button-wrapper > \.button\.only-verified\s*\{[^}]*display:\s*none/.test(
+        html
+      ),
+      "index.html must hide the only-verified toggle"
+    );
+  });
+
+  await check("deployed bundles parse after the 0.6.3 patches", () => {
+    for (const file of ["main.bundle.js", "simulation_worker.bundle.js"]) {
+      const source = fs.readFileSync(distFile(file), "utf8");
+      try {
+        new vm.Script(source, { filename: file });
+      } catch (err) {
+        throw new Error(`${file} does not parse: ${err.message}`);
+      }
     }
   });
 
@@ -208,6 +350,25 @@ function distFile(relativePath) {
       main.includes("PolyTrackOfficialSignaling.hostWebSocket") &&
         main.includes("PolyTrackOfficialSignaling.joinWebSocket"),
       "official multiplayer signaling bridge is missing"
+    );
+  });
+
+  await check("the garage does not keep every car texture alive", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+      ),
+      "each car must build the 2048x2048 pattern texture it asks for"
+    );
+    must(
+      !main.includes("PolyTrackStripeTextures") &&
+        !main.includes("stripeTextureCache"),
+      "pattern textures must not be kept in a shared cache; the garage previews all 16 patterns (256 MiB) and iOS Safari kills the tab"
+    );
+    must(
+      main.includes('(0,l.gn)(this,Se,"f").dispose()'),
+      "a car must dispose its pattern texture so the garage previews free their memory"
     );
   });
 
