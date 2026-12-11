@@ -147,7 +147,6 @@ function distFile(relativePath) {
       "track-stream.js",
       "perf-ab.js",
       "replay-diag.js",
-      "multiplayer/single-instance.js",
       "multiplayer/net/signaling.js",
       "multiplayer/transport-local.js",
       "multiplayer/official-signaling.js",
@@ -166,6 +165,7 @@ function distFile(relativePath) {
     }
 
     for (const file of [
+      "multiplayer/single-instance.js",
       "multiplayer/shim.js",
       "multiplayer/multiplayer.bundle.js",
       "multiplayer/ui.css",
