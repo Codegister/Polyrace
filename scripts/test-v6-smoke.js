@@ -44,6 +44,8 @@ function distFile(relativePath) {
   await check("dist has the deploy files", () => {
     for (const file of [
       "index.html",
+      "privacy.html",
+      "terms.html",
       "main.bundle.js",
       "api-base.js",
       "api-v6.mjs",
