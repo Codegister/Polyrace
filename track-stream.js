@@ -240,17 +240,17 @@
     return box;
   }
 
+  // Horizontal distance only: a group on a hill or a banked turn is not out
+  // of reach just because its height differs from the camera's. Height is
+  // ignored the same way the track-bounds check ignores it.
   function distanceSqToBox(box, x, y, z) {
     var dx = 0;
-    var dy = 0;
     var dz = 0;
     if (x < box.minX) dx = box.minX - x;
     else if (x > box.maxX) dx = x - box.maxX;
-    if (y < box.minY) dy = box.minY - y;
-    else if (y > box.maxY) dy = y - box.maxY;
     if (z < box.minZ) dz = box.minZ - z;
     else if (z > box.maxZ) dz = z - box.maxZ;
-    return dx * dx + dy * dy + dz * dz;
+    return dx * dx + dz * dz;
   }
 
   function computeStats(state) {
@@ -403,11 +403,13 @@
     var distance2 = dx * dx + dy * dy + dz * dz;
     if (!(distance2 === distance2)) return false;
     if (distance2 > p.farRadius2) return false;
-    // Nothing behind the camera plane, ever: a compact track must not keep
-    // the parts the car has already passed loaded just because they are near.
-    var dot = dx * p.forwardX + dy * p.forwardY + dz * p.forwardZ;
-    if (dot <= 0) return false;
-    return distance2 <= p.radius2 || dot * dot >= p.cosFar2 * distance2;
+    // Judge "ahead" on the horizontal plane only, so a banked turn or a
+    // slope does not make a part that is still ahead in x/z look behind the
+    // camera and vanish before it is really behind the car. The forward-only
+    // rule itself stays: nothing behind the camera plane is ever loaded.
+    var horizontalDot = dx * p.forwardX + dz * p.forwardZ;
+    if (horizontalDot <= 0) return false;
+    return distance2 <= p.radius2 || horizontalDot * horizontalDot >= p.cosFar2 * distance2;
   }
 
   // Freeze the camera state a re-pack works from, so a pack spread over
