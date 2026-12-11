@@ -185,6 +185,44 @@ function distFile(relativePath) {
     );
   });
 
+  await check("a short upstream failure is retried for reads", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      if (calls === 1) return new Response("busy", { status: 503 });
+      return new Response(
+        JSON.stringify({ total: 1, entries: [{ id: 9, verifiedState: 1 }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "?trackId=abc",
+      method: "GET",
+      bodyText: "",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 2, `expected one retry, got ${calls} calls`);
+    must(result.status === 200 && result.json, "the retry did not recover");
+  });
+
+  await check("an upload is not retried", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      return new Response("busy", { status: 503 });
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "",
+      method: "POST",
+      bodyText: "version=0.6.3",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 1, `an upload ran ${calls} times`);
+    must(result.status === 503, `upload status changed to ${result.status}`);
+  });
+
   await check("v6 uploads pass through for official verification", async () => {
     const calls = [];
     const fakeFetch = async (url, init) => {
@@ -216,6 +254,15 @@ function distFile(relativePath) {
       calls[0].init.headers["content-type"] ===
         "application/x-www-form-urlencoded",
       "upload content type changed"
+    );
+    const target = new URL(calls[0].url);
+    must(
+      !target.searchParams.has("onlyVerified"),
+      "the read filter must not be added to an upload"
+    );
+    must(
+      calls[0].init.headers.origin === "https://app-polytrack.kodub.com",
+      "the upload is not attributed to the official server"
     );
   });
 
@@ -303,6 +350,25 @@ function distFile(relativePath) {
       main.includes("PolyTrackOfficialSignaling.hostWebSocket") &&
         main.includes("PolyTrackOfficialSignaling.joinWebSocket"),
       "official multiplayer signaling bridge is missing"
+    );
+  });
+
+  await check("the garage does not keep every car texture alive", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+      ),
+      "each car must build the 2048x2048 pattern texture it asks for"
+    );
+    must(
+      !main.includes("PolyTrackStripeTextures") &&
+        !main.includes("stripeTextureCache"),
+      "pattern textures must not be kept in a shared cache; the garage previews all 16 patterns (256 MiB) and iOS Safari kills the tab"
+    );
+    must(
+      main.includes('(0,l.gn)(this,Se,"f").dispose()'),
+      "a car must dispose its pattern texture so the garage previews free their memory"
     );
   });
 

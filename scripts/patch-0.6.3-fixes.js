@@ -7,7 +7,6 @@
  *   - keyframe replay storage and one interpolated state per rendered frame;
  *   - ghost play that waits for a slow worker instead of ending the ghost;
  *   - keyframe sampling in the ghost worker;
- *   - one shared car pattern texture instead of a 2048x2048 one per car;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -48,28 +47,6 @@ const WATCH_FROM =
 
 const WATCH_TO =
   'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.sample(e);null!=n&&t.car.setCarState(n,!n.smooth)}};';
-
-// One 2048x2048 pattern texture per pattern, not per car. A start reset used to
-// dispose and rebuild the player car and every ghost, rasterising a fresh
-// canvas each time. Pattern textures hold no car colours, so they are shared;
-// their dispose is a no-op so one car cannot free the texture of another.
-const STRIPE_FROM =
-  'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const n=document.createElement("canvas");';
-
-const STRIPE_TO =
-  'Oe=function(e,t){const stripeTextureCache=window.PolyTrackStripeTextures||(window.PolyTrackStripeTextures=new Map);if(null==B.patterns)throw new Error("Car patterns are not loaded yet");if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
-
-const STRIPE_END_FROM =
-  'else console.error("Failed to get 2d-context for car texture");return i},Ve=function(e){';
-
-const STRIPE_END_TO =
-  'else console.error("Failed to get 2d-context for car texture");return i.dispose=function(){},stripeTextureCache.set(t,i),i},Ve=function(e){';
-
-const STRIPE_RESTORE_FROM =
-  '(()=>{(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
-
-const STRIPE_RESTORE_TO =
-  '(()=>{window.PolyTrackStripeTextures&&window.PolyTrackStripeTextures.clear(),(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
 
 // A start reset rewinds the ghost cars instead of disposing and rebuilding
 // them, which allocated two cameras, a particle buffer, four skid trails and
@@ -124,9 +101,6 @@ function patchMain(source) {
     'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
     "preserve local car style during profile sync"
   );
-  source = replaceOnce(source, STRIPE_FROM, STRIPE_TO, "shared car pattern texture");
-  source = replaceOnce(source, STRIPE_END_FROM, STRIPE_END_TO, "shared texture lifetime");
-  source = replaceOnce(source, STRIPE_RESTORE_FROM, STRIPE_RESTORE_TO, "shared texture context restore");
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");

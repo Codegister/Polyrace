@@ -41,15 +41,27 @@ export function isV6Path(path) {
   return typeof path === "string" && path.startsWith(V6_PREFIX);
 }
 
+/* Track of the Week serves its track file and images from the official server.
+ * Those paths are not in READ_PATHS (they carry a hash, not a fixed name),
+ * so they are matched by prefix instead. */
+export function isTrackOfTheWeekAsset(path) {
+  return (
+    typeof path === "string" &&
+    (path.startsWith("/v6/trackOfTheWeek/track/") ||
+      path.startsWith("/v6/trackOfTheWeek/image/"))
+  );
+}
+
 function isLeaderboardRead(path) {
   return path === "/v6/leaderboard" || path === "/v6/leaderboardUserEntry";
 }
 
-/* Build the upstream query. A leaderboard read always asks for verified runs,
- * whatever the client sent, so pending and invalid rows can never appear. */
-export function officialQuery(path, search) {
+/* Build the upstream query. A leaderboard GET always asks for verified runs,
+ * whatever the client sent, so pending and invalid rows can never appear.
+ * An upload keeps its own query: the verified filter is a read rule only. */
+export function officialQuery(path, search, method) {
   const params = new URLSearchParams(search || "");
-  if (isLeaderboardRead(path)) {
+  if (method !== "POST" && isLeaderboardRead(path)) {
     params.set("version", V6_VERSION);
     params.set("onlyVerified", "true");
   }
@@ -94,6 +106,7 @@ export async function handleV6Request({
   bodyText,
   apiOrigin = OFFICIAL_API_ORIGIN,
   fetchImpl = fetch,
+  relayBase = null,
 }) {
   const read = method === "GET" || method === "HEAD";
   if (!isV6Path(path)) return { status: 404, text: "Not Found" };
@@ -119,15 +132,20 @@ export async function handleV6Request({
     init.signal = AbortSignal.timeout(15000);
   }
 
-  let upstream;
-  try {
-    upstream = await fetchImpl(
-      apiOrigin + path + officialQuery(path, search),
-      init
-    );
-  } catch {
-    return { status: 502, text: "Upstream unavailable" };
+  const target = apiOrigin + path + officialQuery(path, search, method);
+  async function attempt() {
+    try {
+      return await fetchImpl(target, init);
+    } catch {
+      return null;
+    }
   }
+
+  let upstream = await attempt();
+  /* One retry keeps a short official hiccup from reaching the game as
+   * "Failed to load leaderboard". Uploads are never repeated here. */
+  if (read && (!upstream || upstream.status >= 500)) upstream = await attempt();
+  if (!upstream) return { status: 502, text: "Upstream unavailable" };
 
   const text = await upstream.text();
   if (upstream.ok && text) {
@@ -138,6 +156,22 @@ export async function handleV6Request({
       }
       if (path === "/v6/leaderboardUserEntry") {
         return { status: upstream.status, json: keepVerifiedUserEntry(parsed) };
+      }
+      if (path === "/v6/trackOfTheWeek" && relayBase) {
+        const base = String(relayBase).replace(/\/$/, "");
+        const current = parsed && parsed.current;
+        if (current && typeof current === "object") {
+          for (const field of ["thumbnailUrl", "coverUrl", "trackUrl"]) {
+            const value = current[field];
+            if (typeof value === "string") {
+              current[field] = value.replace(
+                "https://vps.kodub.com",
+                base + "/api"
+              );
+            }
+          }
+        }
+        return { status: upstream.status, json: parsed };
       }
       return { status: upstream.status, json: parsed };
     } catch {

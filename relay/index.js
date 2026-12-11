@@ -3,11 +3,14 @@
 // The official PolyTrack server answers only requests that claim the official
 // game origin, so a page on GitHub Pages cannot call it directly. This Worker
 // forwards `/api/v6/*` with the origin the official server expects and applies
-// the verified-only leaderboard rule in `api-v6.mjs`. It serves no game assets.
-//
-// Deploy it with `relay.manifest.json`, then point `api-base.js` at its URL.
+// the verified-only leaderboard rule in `api-v6.mjs`. Track of the Week files
+// and images are proxied too, because the browser cannot fetch them directly
+// from the official server.
 
-import { isV6Path, handleV6Request } from "./api-v6.mjs";
+import { isV6Path, handleV6Request, isTrackOfTheWeekAsset } from "./api-v6.mjs";
+
+const OFFICIAL_API_ORIGIN = "https://vps.kodub.com";
+const OFFICIAL_ORIGIN = "https://app-polytrack.kodub.com";
 
 const CORS_HEADERS = {
   "access-control-allow-origin": "*",
@@ -37,6 +40,34 @@ export default {
 
     if (url.pathname === "/api" || url.pathname.startsWith("/api/")) {
       const apiPath = url.pathname.slice("/api".length);
+      const relayBase = url.origin;
+
+      if (isV6Path(apiPath) && isTrackOfTheWeekAsset(apiPath)) {
+        const params = new URLSearchParams(url.search);
+        if (!params.has("version")) params.set("version", "0.6.3");
+        const target = OFFICIAL_API_ORIGIN + apiPath + "?" + params.toString();
+        let upstream;
+        try {
+          upstream = await fetch(target, {
+            method: request.method,
+            headers: {
+              origin: OFFICIAL_ORIGIN,
+              referer: OFFICIAL_ORIGIN + "/",
+              accept: "*/*",
+            },
+            redirect: "follow",
+          });
+        } catch (err) {
+          return text(502, "Upstream unavailable");
+        }
+        const out = new Headers(upstream.headers);
+        out.delete("content-encoding");
+        out.delete("content-length");
+        out.set("cache-control", "no-store");
+        for (const [name, value] of Object.entries(CORS_HEADERS)) out.set(name, value);
+        return new Response(upstream.body, { status: upstream.status, headers: out });
+      }
+
       if (!isV6Path(apiPath)) return text(404, "Not Found");
       if (
         request.method !== "GET" &&
@@ -53,6 +84,7 @@ export default {
         method: request.method,
         bodyText,
         fetchImpl: fetch,
+        relayBase,
       });
 
       if (result.json !== undefined) {
