@@ -65,7 +65,10 @@ function patchMain(source) {
   source = replaceOnce(
     source,
     REPLAY_FROM,
-    "var Kt;Kt=new WeakMap;" + GHOST_STATE_BYTES + REPLAY_CLASS,
+    "var Kt;Kt=new WeakMap;" +
+      GHOST_STATE_BYTES +
+      REPLAY_CLASS +
+      'if(location.search.includes("replaytest"))window.__PolyTrackReplayBuffer=qt;',
     "replay keyframe buffer"
   );
   source = replaceOnce(source, PLAY_FROM, PLAY_TO, "ghost play sampling");
