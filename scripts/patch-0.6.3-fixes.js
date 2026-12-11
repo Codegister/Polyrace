@@ -5,6 +5,7 @@
  * scripts/build-site.js and patches only the deployable copy:
  *   - track streaming hooks around the track mesh builder;
  *   - keyframe replay storage and one interpolated state per rendered frame;
+ *   - ghost play that waits for a slow worker instead of ending the ghost;
  *   - keyframe sampling in the ghost worker.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -37,7 +38,7 @@ const PLAY_FROM =
   'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames;for(let n=e.car.getTime().numberOfFrames+1;n<=t;n++){const t=e.replay?.replay.getFrame(n);if(null==t){e.hasEnded=!0,e.car.setVisible(!1);break}e.car.setCarState(t,!1)}e.car.update(n)}';
 
 const PLAY_TO =
-  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames,n=e.replay?.replay.sample(t);if(null==n)null==e.carId&&(e.hasEnded=!0,e.car.setVisible(!1));else e.car.setCarState(n,n.smooth===!0);e.car.update(t)}';
+  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames,n=e.replay?.replay.sample(t);if(null==n){const lastFrame=null!=e.maxFrames?e.maxFrames:null;null==e.carId&&null!=lastFrame&&e.loadedFrames>=lastFrame&&t>lastFrame&&(e.hasEnded=!0,e.car.setVisible(!1))}else e.car.setCarState(n,n.smooth===!0);e.car.update(t)}';
 
 const WATCH_FROM =
   'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.getFrame(e);null!=n&&t.car.setCarState(n,n.frames!=t.car.getTime().numberOfFrames&&n.frames!=t.car.getTime().numberOfFrames+1)}};';
@@ -61,12 +62,6 @@ function patchMain(source) {
     'refreshMeshes(){const e=',
     'refreshMeshes(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f"));const e=',
     "track stream release hook"
-  );
-  source = replaceOnce(
-    source,
-    'class v{constructor(e){i.add(this),',
-    'class v{constructor(e){window.__PolyTrackRecording=v,i.add(this),',
-    "recording class hook"
   );
   source = replaceOnce(
     source,

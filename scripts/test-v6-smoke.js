@@ -192,8 +192,17 @@ function distFile(relativePath) {
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
     must(main.includes("ghostStateBytes"), "replay diagnostic helper is missing");
     must(
-      main.includes("__PolyTrackRecording"),
-      "recording test hook is missing"
+      !main.includes("__PolyTrackRecording"),
+      "the always-on recording hook must not ship"
+    );
+    must(
+      main.includes('location.search.includes("replaytest")') &&
+        main.includes("__PolyTrackReplayBuffer"),
+      "the replay test hook must stay behind ?replaytest=1"
+    );
+    must(
+      main.includes("loadedFrames>=lastFrame"),
+      "ghost play must not end on a short worker delay"
     );
     const worker = fs.readFileSync(
       distFile("simulation_worker.bundle.js"),
