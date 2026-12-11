@@ -16,6 +16,11 @@
       "name": "leaderboard-quarantine.mjs",
       "type": "esm",
       "path": "./worker/leaderboard-quarantine.mjs"
+    },
+    {
+      "name": "api-v6.mjs",
+      "type": "esm",
+      "path": "./api-v6.mjs"
     }
   ],
   "assetsDirectory": "./dist",

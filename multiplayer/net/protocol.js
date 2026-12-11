@@ -1,8 +1,7 @@
 /*
  * PolyTrack multiplayer - wire protocol.
  *
- * Reverse-engineered from the official 0.6.3 build
- * (app-polytrack.kodub.com/0.6.3/main.bundle.js). The original runs
+ * Reverse-engineered from the official 0.6.3 web build. The original runs
  * host-authoritative sessions over two WebRTC data channels:
  *
  *   id 0  "reliable"    ordered,  reliable   -> roster, sessions, kicks, invites

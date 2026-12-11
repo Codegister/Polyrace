@@ -18,6 +18,7 @@ import {
   parseQuarantine,
 } from "./leaderboard-policy.mjs";
 import quarantineRows from "./leaderboard-quarantine.mjs";
+import { isV6Path, handleV6Request } from "../api-v6.mjs";
 
 const API_ORIGIN = "https://polytrack-backend.htmlunblockedgames.workers.dev";
 const QUARANTINED = parseQuarantine(quarantineRows);
@@ -46,6 +47,31 @@ function textResponse(status, body, extraHeaders) {
 async function proxyApi(request, url) {
   if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "POST") {
     return textResponse(405, "Method Not Allowed");
+  }
+
+  const apiPath = url.pathname.slice("/api".length);
+  if (isV6Path(apiPath)) {
+    const bodyText = request.method === "POST" ? await request.text() : "";
+    const result = await handleV6Request({
+      path: apiPath,
+      search: url.search,
+      method: request.method,
+      bodyText,
+      apiOrigin: API_ORIGIN,
+      fetchImpl: fetch,
+    });
+    if (result.json !== undefined) {
+      return new Response(JSON.stringify(result.json), {
+        status: result.status,
+        headers: {
+          "content-type": "application/json; charset=utf-8",
+          "cache-control": "no-store",
+        },
+      });
+    }
+    return textResponse(result.status, result.text || "", {
+      "cache-control": "no-store",
+    });
   }
 
   const isLeaderboard = url.pathname === "/api/leaderboard";

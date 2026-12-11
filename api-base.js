@@ -6,19 +6,19 @@
  *
  * A plain static host cannot do that. GitHub Pages (this repo's primary public
  * home), Netlify, Vercel and Cloudflare Pages only serve files, so `/api/...`
- * would 404 and the leaderboard, user profile and recordings would break. On
- * those hosts the game talks to the public backend directly instead.
+ * would 404. On those hosts the game calls `./api/...` and `api-v6-client.js`
+ * installs a small XMLHttpRequest shim that translates the 0.6.3 calls to the
+ * old backend and translates the replies back.
  *
  * Resolution order:
  *   1. `window.__POLYTRACK_API_BASE__`, if a page set it explicitly beforehand.
  *   2. `/api/` on hosts that run our Worker, plus local development.
- *   3. the public backend everywhere else (static hosts).
+ *   3. `./api/` on static hosts, with the client-side shim.
  */
 (function (global) {
-  var PUBLIC_API = "https://polytrack-backend.htmlunblockedgames.workers.dev/";
-
   // Hosts whose own origin serves the `/api/` proxy from worker/index.js.
-  var PROXY_HOST = /(^|\.)freebuff\.page$/i;
+  // `freebuff.site` is the preview host used by scripts/serve.js.
+  var PROXY_HOST = /(^|\.)(freebuff\.page|freebuff\.site)$/i;
   // Local development: scripts/serve.js proxies `/api/` as well.
   var LOCAL_HOST = /^(localhost|127\.0\.0\.1|\[?::1\]?)$/i;
 
@@ -27,13 +27,31 @@
     // An empty hostname (file://) keeps the same-origin default rather than
     // inventing a cross-origin backend.
     if (!host || PROXY_HOST.test(host) || LOCAL_HOST.test(host)) return "/api/";
-    return PUBLIC_API;
+    return "./api/";
   }
 
   // Exposed so the test suite can check the mapping without a browser.
   global.__POLYTRACK_RESOLVE_API_BASE__ = resolveApiBase;
 
   if (!global.__POLYTRACK_API_BASE__) {
-    global.__POLYTRACK_API_BASE__ = resolveApiBase(global.location && global.location.hostname);
+    var base = resolveApiBase(global.location && global.location.hostname);
+    global.__POLYTRACK_API_BASE__ = base;
+    global.__POLYTRACK_STATIC_HOST__ = base === "./api/";
+  }
+
+  // Static hosts need the in-page shim. Load it only there, so the Worker and
+  // the local proxy keep using their server-side translation.
+  if (global.__POLYTRACK_STATIC_HOST__) {
+    try {
+      import("./api-v6-client.js").catch(function (err) {
+        if (global.console && typeof global.console.error === "function") {
+          global.console.error("Failed to load the PolyTrack API shim", err);
+        }
+      });
+    } catch (err) {
+      if (global.console && typeof global.console.error === "function") {
+        global.console.error("Failed to load the PolyTrack API shim", err);
+      }
+    }
   }
 })(typeof window !== "undefined" ? window : globalThis);

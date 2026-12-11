@@ -25,7 +25,6 @@
         <meta name="theme-color" content="#0a0a14">
         <link rel="preload" href="./forced_square.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
         <link rel="preload" href="./images/logo.svg" as="image" type="image/svg+xml"/>
-        <link rel="preload" href="./images/discord.svg" as="image" type="image/svg+xml"/>
         <link rel="manifest" href="./manifest.json"/>
         <link rel="stylesheet" href="./multiplayer/ui.css"/>
         <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
@@ -99,11 +98,14 @@
                 font-family: system-ui, sans-serif;
             }
         </style>
-        <!-- Resolves the backend base URL before the game bundles run: the
-             Worker host uses its same-origin /api/ proxy, a static host (GitHub
-             Pages) falls back to the public backend instead of 404ing. -->
-        <script defer="defer" src="./api-base.js"></script>
-        <script defer="defer" src="./error_screen.bundle.js"></script>
+        <!-- Error screen: must load before the game so it can catch boot errors. -->
+        <script defer="defer" src="./error_screen.bundle.js?v=0.6.3"></script>
+        <!-- Web SQLite component. The Android build uses the SQLite plugin;
+             on the web it needs this element and its WASM file in ./assets. -->
+        <script type="module" src="./jeep-esm/jeep-sqlite.js"></script>
+        <!-- Resolves the API base before the game starts: `/api/` on the
+             Worker/preview, the public backend on static hosts. -->
+        <script src="./api-base.js"></script>
         <!-- Adaptive render resolution: must load before the game reads the
              pixel ratio, and before any bundle creates a renderer. -->
         <script defer="defer" src="./perf.js"></script>
@@ -120,13 +122,12 @@
         <script defer="defer" src="./replay-diag.js"></script>
         <!-- Multiplayer: the worker tap must run before the game bundles. -->
         <script defer="defer" src="./multiplayer/shim.js"></script>
-        <script defer="defer" src="./main.bundle.js"></script>
+        <!-- The 0.6.3 game. -->
+        <script defer="defer" src="./main.bundle.js?v=0.6.3"></script>
         <script defer="defer" src="./multiplayer/room-core.js"></script>
         <script defer="defer" src="./multiplayer/transport-local.js"></script>
         <script defer="defer" src="./multiplayer/transport-ably.js"></script>
         <script defer="defer" src="./multiplayer/config.js"></script>
-        <!-- Reverse-engineered 0.6.3 netcode: binary codec, WebRTC peer link
-             and the ghost-car renderer for remote players. -->
         <script defer="defer" src="./multiplayer/net/protocol.js"></script>
         <script defer="defer" src="./multiplayer/net/link.js"></script>
         <script defer="defer" src="./multiplayer/net/signaling.js"></script>
@@ -137,6 +138,7 @@
         <canvas id="screen"></canvas>
         <div id="ui"></div>
         <div id="transition-layer"></div>
+        <jeep-sqlite autosave="true" wasmPath="./assets"></jeep-sqlite>
         <div id="boot-screen">
             <h1>PolyTrack</h1>
             <p>A free 3D racing game. Race low-poly cars on official and community tracks, or build your own track in the built-in level editor.</p>

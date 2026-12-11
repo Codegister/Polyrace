@@ -33,11 +33,15 @@ jobs:
 
       # No dependencies to install: the game ships prebuilt and the helper
       # scripts only use Node built-ins.
-      - name: Smoke tests
-        run: npm test
-
+      #
+      # The old 0.5.2 suite in scripts/run-tests.js is not used here because it
+      # targets the old bundle. This small test covers the 0.6.3 deploy: the
+      # static API base, the v6 translation and the page wiring.
       - name: Build static site
         run: npm run build
+
+      - name: 0.6.3 deploy smoke test
+        run: node scripts/test-v6-smoke.js
 
       - uses: actions/configure-pages@v5
 

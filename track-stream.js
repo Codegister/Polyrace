@@ -157,7 +157,7 @@
     if (!global.document || !global.document.querySelector) return true;
     try {
       return !!global.document.querySelector(
-        "#ui .timer, #ui .speedometer, #ui .checkpoint-speed"
+        "#ui .timer, #ui .timer-ui, #ui .speedometer, #ui .speedometer-ui, #ui .checkpoint-speed"
       );
     } catch (err) {
       return true;

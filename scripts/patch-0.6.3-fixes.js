@@ -1,0 +1,129 @@
+#!/usr/bin/env node
+/* Apply the 0.5.2 lag fixes to the 0.6.3 bundles in dist/.
+ *
+ * The official 0.6.3 assets stay untouched in the repo. This script runs after
+ * scripts/build-site.js and patches only the deployable copy:
+ *   - track streaming hooks around the track mesh builder;
+ *   - keyframe replay storage and one interpolated state per rendered frame;
+ *   - ghost play that waits for a slow worker instead of ending the ghost;
+ *   - keyframe sampling in the ghost worker.
+ *
+ * Every replacement must match exactly once, so a new game build fails loudly
+ * instead of shipping a half-patched bundle.
+ */
+"use strict";
+
+const fs = require("fs");
+const path = require("path");
+
+const repoRoot = path.resolve(__dirname, "..");
+const mainPath = path.join(repoRoot, "dist", "main.bundle.js");
+const workerPath = path.join(repoRoot, "dist", "simulation_worker.bundle.js");
+
+function replaceOnce(source, from, to, label) {
+  const count = source.split(from).length - 1;
+  if (count !== 1) {
+    throw new Error(`${label}: expected 1 match, found ${count}`);
+  }
+  return source.replace(from, to);
+}
+
+const TRACK_FROM =
+  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);if((0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=r){const n=new M.t(l,r);n.update(new y.Zcv(new y.Pq0(0,1,0),0),s),(0,A.gn)(this,a,"f").scene.add(n),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:n})}';
+
+const TRACK_TO =
+  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);let shadowMesh=null;if(null!=r){shadowMesh=new M.t(l,r);shadowMesh.update(new y.Zcv(new y.Pq0(0,1,0),0),s)}const streamed=!!(window.PolyTrackTrack&&window.PolyTrackTrack.register((0,A.gn)(this,a,"f"),l,shadowMesh,o));if(!streamed){(0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=shadowMesh&&((0,A.gn)(this,a,"f").scene.add(shadowMesh),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:shadowMesh}))}';
+
+const PLAY_FROM =
+  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames;for(let n=e.car.getTime().numberOfFrames+1;n<=t;n++){const t=e.replay?.replay.getFrame(n);if(null==t){e.hasEnded=!0,e.car.setVisible(!1);break}e.car.setCarState(t,!1)}e.car.update(n)}';
+
+const PLAY_TO =
+  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames,n=e.replay?.replay.sample(t);if(null==n){const lastFrame=null!=e.maxFrames?e.maxFrames:null;null==e.carId&&null!=lastFrame&&e.loadedFrames>=lastFrame&&t>lastFrame&&(e.hasEnded=!0,e.car.setVisible(!1))}else e.car.setCarState(n,!n.smooth);e.car.update(t)}';
+
+const WATCH_FROM =
+  'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.getFrame(e);null!=n&&t.car.setCarState(n,n.frames!=t.car.getTime().numberOfFrames&&n.frames!=t.car.getTime().numberOfFrames+1)}};';
+
+const WATCH_TO =
+  'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.sample(e);null!=n&&t.car.setCarState(n,!n.smooth)}};';
+
+const REPLAY_FROM =
+  'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
+
+const GHOST_STATE_BYTES =
+  'const ghostStateBytes=function(e){if(null==e||"object"!=typeof e)return 0;let t=0;for(const n in e){const i=e[n];t+=8,null!=i&&"object"==typeof i?Array.isArray(i)?(t+=24+8*i.length,t+=ghostStateBytes(i)):t+=ghostStateBytes(i):"string"==typeof i?t+=2*i.length:t+=8}return t};';
+
+const REPLAY_CLASS =
+  'const qt=class{constructor(){Kt.set(this,[]),this.loadedFrame=0,this.keyframeStep=16,this.scratchA=null,this.scratchB=null,this.scratchFlip=0,this.kept=0,this.retained=0,this.samples=0,this.applied=0,this.snaps=0,this.misses=0,this.diag="undefined"!=typeof window&&!!window.PolyTrackReplayDiag&&(window.PolyTrackReplayDiag.register(this),!0)}push(e){const t=(0,R.gn)(this,Kt,"f");if(t.length>0){if(e.frames<=this.loadedFrame)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");this.loadedFrame=Math.max(this.loadedFrame,e.frames),(0===t.length||e.frames-t[t.length-1].frames>=this.keyframeStep||null!=e.finishFrames&&e.frames>t[t.length-1].frames)&&(t.push(e),this.kept++,this.diag&&(this.retained+=ghostStateBytes(e)))}getFrame(e){const t=(0,R.gn)(this,Kt,"f");let n=0,i=t.length-1;if(i<0||e<t[0].frames||e>t[i].frames)return null;for(;n<=i;){const r=n+i>>1;if(t[r].frames===e)return t[r];t[r].frames<e?n=r+1:i=r-1}return null}getLastFrame(){return new xt.A(this.loadedFrame)}stats(){return{frames:this.loadedFrame,keyframes:this.kept,retained:this.retained,calls:this.samples,applied:this.applied,snaps:this.snaps,misses:this.misses}}sample(e){const t=(0,R.gn)(this,Kt,"f");if(this.samples++,0===t.length||e>this.loadedFrame)return this.misses++,null;if(e<=t[0].frames)return this.applied++,t[0];let n=t[t.length-1],i=n;if(e<n.frames){let r=0,a=t.length-1;for(;a-r>1;){const s=r+a>>1;t[s].frames<=e?r=s:a=s}n=t[r],i=t[a]}const r=this.interpolate(n,i,e);return this.applied++,r.smooth||this.snaps++,r}empty(e){return{id:e.id,frames:e.frames,speedKmh:e.speedKmh,steering:e.steering,hasStarted:e.hasStarted,finishFrames:e.finishFrames,nextCheckpointIndex:e.nextCheckpointIndex,hasCheckpointToRespawnAt:e.hasCheckpointToRespawnAt,position:{x:e.position.x,y:e.position.y,z:e.position.z},quaternion:{x:e.quaternion.x,y:e.quaternion.y,z:e.quaternion.z,w:e.quaternion.w},collisionImpulses:e.collisionImpulses,wheelContact:e.wheelContact,wheelSuspensionLength:[0,0,0,0],wheelSuspensionVelocity:e.wheelSuspensionVelocity,wheelDeltaRotation:e.wheelDeltaRotation,wheelSkidInfo:e.wheelSkidInfo,brakeLightEnabled:e.brakeLightEnabled,controls:e.controls,smooth:!0}}slerp(e,t,n,i){let r=t.x*n.x+t.y*n.y+t.z*n.z+t.w*n.w,a=n.x,s=n.y,o=n.z,l=n.w;if(r<0&&(r=-r,a=-a,s=-s,o=-o,l=-l),r>.9995)return e.x=t.x+(a-t.x)*i,e.y=t.y+(s-t.y)*i,e.z=t.z+(o-t.z)*i,void(e.w=t.w+(l-t.w)*i);const c=Math.acos(r),h=Math.sin(c),d=Math.sin((1-i)*c)/h,u=Math.sin(i*c)/h;e.x=t.x*d+a*u,e.y=t.y*d+s*u,e.z=t.z*d+o*u,e.w=t.w*d+l*u}interpolate(e,t,n){null==this.scratchA&&(this.scratchA=this.empty(e),this.scratchB=this.empty(e));this.scratchFlip=1-this.scratchFlip;const i=0===this.scratchFlip?this.scratchA:this.scratchB,r=t.position.x-e.position.x,a=t.position.y-e.position.y,s=t.position.z-e.position.z,o=r*r+a*a+s*s>25;let l=o?1:(n-e.frames)/Math.max(1,t.frames-e.frames);l=Math.max(0,Math.min(1,l)),i.id=t.id,i.frames=n,i.speedKmh=e.speedKmh+(t.speedKmh-e.speedKmh)*l,i.steering=e.steering+(t.steering-e.steering)*l,i.hasStarted=t.hasStarted,i.finishFrames=t.finishFrames,i.nextCheckpointIndex=t.nextCheckpointIndex,i.hasCheckpointToRespawnAt=t.hasCheckpointToRespawnAt,i.collisionImpulses=t.collisionImpulses,i.wheelContact=t.wheelContact,i.wheelSuspensionVelocity=t.wheelSuspensionVelocity,i.wheelDeltaRotation=t.wheelDeltaRotation,i.wheelSkidInfo=t.wheelSkidInfo,i.brakeLightEnabled=t.brakeLightEnabled,i.controls=t.controls,i.position.x=e.position.x+r*l,i.position.y=e.position.y+a*l,i.position.z=e.position.z+s*l,this.slerp(i.quaternion,e.quaternion,t.quaternion,l);for(let c=0;c<4;c++)i.wheelSuspensionLength[c]=e.wheelSuspensionLength[c]+(t.wheelSuspensionLength[c]-e.wheelSuspensionLength[c])*l;return i.smooth=!o,i}};';
+
+function patchMain(source) {
+  source = replaceOnce(source, TRACK_FROM, TRACK_TO, "track stream mesh hook");
+  source = replaceOnce(
+    source,
+    'refreshMeshes(){const e=',
+    'refreshMeshes(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f"));const e=',
+    "track stream release hook"
+  );
+  source = replaceOnce(
+    source,
+    REPLAY_FROM,
+    "var Kt;Kt=new WeakMap;" +
+      GHOST_STATE_BYTES +
+      REPLAY_CLASS +
+      'if(location.search.includes("replaytest"))window.__PolyTrackReplayBuffer=qt;',
+    "replay keyframe buffer"
+  );
+  source = replaceOnce(
+    source,
+    'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setCarStyle(e.carStyle),this.setIsVerifier(e.isVerifier))',
+    'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
+    "preserve local car style during profile sync"
+  );
+  source = replaceOnce(source, PLAY_FROM, PLAY_TO, "ghost play sampling");
+  source = replaceOnce(source, WATCH_FROM, WATCH_TO, "ghost watch sampling");
+  source = replaceOnce(
+    source,
+    'const i=n.getFrame(t);if(null==i)throw new Error("Car Replay missing frame");',
+    'const i=n.sample(t);if(null==i)throw new Error("Car Replay missing frame");',
+    "replay graph sampling"
+  );
+  return source;
+}
+
+function patchWorker(source) {
+  source = replaceOnce(
+    source,
+    "function n(e,r){",
+    "function n(e,r,x){",
+    "worker state builder"
+  );
+  source = replaceOnce(
+    source,
+    "return new Uint8Array(t.HEAPU8.buffer,i,227).slice().buffer",
+    "return x?null:new Uint8Array(t.HEAPU8.buffer,i,227).slice().buffer",
+    "worker state return"
+  );
+  source = replaceOnce(
+    source,
+    "i.push(n(t,e)),t.frames++,r=!1",
+    "(15&t.frames)===0||t.frames+1>=t.targetSimulationFrames?i.push(n(t,e)):n(t,e,!0),t.frames++,r=!1",
+    "worker keyframe sampling"
+  );
+  return source;
+}
+
+function main() {
+  if (!fs.existsSync(mainPath) || !fs.existsSync(workerPath)) {
+    throw new Error("dist bundles are missing; run npm run build first");
+  }
+  const mainSource = fs.readFileSync(mainPath, "utf8");
+  const workerSource = fs.readFileSync(workerPath, "utf8");
+  fs.writeFileSync(mainPath, patchMain(mainSource));
+  fs.writeFileSync(workerPath, patchWorker(workerSource));
+  console.log("Patched dist/main.bundle.js and dist/simulation_worker.bundle.js");
+}
+
+if (require.main === module) {
+  main();
+}
+
+module.exports = { patchMain, patchWorker };

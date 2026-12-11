@@ -1,8 +1,10 @@
 /* PolyTrack adaptive render resolution.
  *
  * The game draws at `devicePixelRatio * RenderScale` and recomputes that value
- * every frame (main.bundle.js reads window.devicePixelRatio while rendering),
- * so the pixel ratio is the largest single lever on how much GPU work a frame
+ * every frame (main.bundle.js reads window.devicePixelRatio while rendering).
+ * In 0.6.3 it does that only while the "Screen Pixel Density" setting is Auto
+ * (the default); Fixed ignores the device ratio, so this governor has no
+ * effect there. The pixel ratio is the largest single lever on how much GPU work a frame
  * costs: every extra pixel pays for the sky/clouds shader, shadows and MSAA
  * coverage. On an iPad (device pixel ratio 2) or any high-density screen that
  * is a lot of pixels to shade sixty times a second, and a long race on a big
