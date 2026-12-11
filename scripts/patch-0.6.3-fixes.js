@@ -57,7 +57,7 @@ const STRIPE_FROM =
   'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const n=document.createElement("canvas");';
 
 const STRIPE_TO =
-  'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const stripeTextureCache=Oe.textureCache||(Oe.textureCache=new Map);if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
+  'Oe=function(e,t){const stripeTextureCache=window.PolyTrackStripeTextures||(window.PolyTrackStripeTextures=new Map);if(null==B.patterns)throw new Error("Car patterns are not loaded yet");if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
 
 const STRIPE_END_FROM =
   'else console.error("Failed to get 2d-context for car texture");return i},Ve=function(e){';
@@ -69,7 +69,7 @@ const STRIPE_RESTORE_FROM =
   '(()=>{(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
 
 const STRIPE_RESTORE_TO =
-  '(()=>{Oe.textureCache&&Oe.textureCache.clear(),(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
+  '(()=>{window.PolyTrackStripeTextures&&window.PolyTrackStripeTextures.clear(),(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
 
 // A start reset rewinds the ghost cars instead of disposing and rebuilding
 // them, which allocated two cameras, a particle buffer, four skid trails and

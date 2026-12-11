@@ -257,6 +257,17 @@ function distFile(relativePath) {
     );
   });
 
+  await check("deployed bundles parse after the 0.6.3 patches", () => {
+    for (const file of ["main.bundle.js", "simulation_worker.bundle.js"]) {
+      const source = fs.readFileSync(distFile(file), "utf8");
+      try {
+        new vm.Script(source, { filename: file });
+      } catch (err) {
+        throw new Error(`${file} does not parse: ${err.message}`);
+      }
+    }
+  });
+
   await check("0.6.3 bundles carry the lag patches", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(main.includes("keyframeStep"), "replay keyframe buffer is missing");
