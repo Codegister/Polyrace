@@ -1105,12 +1105,12 @@ addTest("Track streaming covers solo and multiplayer races", () => {
       !/\b(scene|InstancedMesh)\b/.test(remote),
     "remote cars must use the game's ghost factory, not their own scene"
   );
-  // Both bundles share the page, and streaming must load before either.
+  // 0.6.3 runs the game's own multiplayer inside main.bundle.js, so streaming
+  // must load before the game builds any track mesh.
   const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
   ensure(
-    html.indexOf("./track-stream.js") <
-      html.indexOf("./multiplayer/multiplayer.bundle.js"),
-    "track-stream.js must load before the multiplayer layer"
+    html.indexOf("./track-stream.js") < html.indexOf("./main.bundle.js"),
+    "track-stream.js must load before the game"
   );
 });
 
