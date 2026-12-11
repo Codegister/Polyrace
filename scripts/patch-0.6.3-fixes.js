@@ -78,6 +78,12 @@ function patchMain(source) {
     'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
     "preserve local car style during profile sync"
   );
+  source = replaceOnce(
+    source,
+    'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',
+    'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return window.PolyTrackOfficialSignaling.hostWebSocket()}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return window.PolyTrackOfficialSignaling.joinWebSocket()}',
+    "official multiplayer signaling bridge"
+  );
   source = replaceOnce(source, PLAY_FROM, PLAY_TO, "ghost play sampling");
   source = replaceOnce(source, WATCH_FROM, WATCH_TO, "ghost watch sampling");
   source = replaceOnce(

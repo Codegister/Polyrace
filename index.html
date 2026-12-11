@@ -26,7 +26,6 @@
         <link rel="preload" href="./forced_square.woff2" as="font" type="font/woff2" crossorigin="anonymous"/>
         <link rel="preload" href="./images/logo.svg" as="image" type="image/svg+xml"/>
         <link rel="manifest" href="./manifest.json"/>
-        <link rel="stylesheet" href="./multiplayer/ui.css"/>
         <meta name="viewport" content="width=device-width,initial-scale=1,minimum-scale=1,maximum-scale=1,viewport-fit=cover,user-scalable=no">
         <style>
             /* Boot screen: gives the page real text and a heading while the game
@@ -120,19 +119,15 @@
              memory estimate and states applied per frame; inert otherwise.
              Must load before main.bundle.js creates replay buffers. -->
         <script defer="defer" src="./replay-diag.js"></script>
-        <!-- Multiplayer: the worker tap must run before the game bundles. -->
-        <script defer="defer" src="./multiplayer/shim.js"></script>
+        <!-- Two tabs of one browser must be able to run for local multiplayer. -->
+        <script defer="defer" src="./multiplayer/single-instance.js"></script>
+        <!-- Official 0.6.3 multiplayer with a signaling bridge. The game's own
+             multiplayer client and netcode stay in main.bundle.js. -->
+        <script defer="defer" src="./multiplayer/net/signaling.js"></script>
+        <script defer="defer" src="./multiplayer/transport-local.js"></script>
+        <script defer="defer" src="./multiplayer/official-signaling.js"></script>
         <!-- The 0.6.3 game. -->
         <script defer="defer" src="./main.bundle.js?v=0.6.3"></script>
-        <script defer="defer" src="./multiplayer/room-core.js"></script>
-        <script defer="defer" src="./multiplayer/transport-local.js"></script>
-        <script defer="defer" src="./multiplayer/transport-ably.js"></script>
-        <script defer="defer" src="./multiplayer/config.js"></script>
-        <script defer="defer" src="./multiplayer/net/protocol.js"></script>
-        <script defer="defer" src="./multiplayer/net/link.js"></script>
-        <script defer="defer" src="./multiplayer/net/signaling.js"></script>
-        <script defer="defer" src="./multiplayer/remote-cars.js"></script>
-        <script defer="defer" src="./multiplayer/multiplayer.bundle.js"></script>
     </head>
     <body>
         <canvas id="screen"></canvas>

@@ -140,51 +140,41 @@ function distFile(relativePath) {
     must(!params.has("carStyle"), "carStyle must not reach the old backend");
   });
 
-  await check("page loads the lag helpers and custom multiplayer", () => {
+  await check("page loads the lag helpers and official multiplayer bridge", () => {
     const html = fs.readFileSync(distFile("index.html"), "utf8");
     const beforeMain = [
       "perf.js",
       "track-stream.js",
       "perf-ab.js",
       "replay-diag.js",
-      "multiplayer/shim.js",
-    ];
-    const afterMain = [
-      "multiplayer/room-core.js",
-      "multiplayer/transport-local.js",
-      "multiplayer/transport-ably.js",
-      "multiplayer/config.js",
-      "multiplayer/net/protocol.js",
-      "multiplayer/net/link.js",
+      "multiplayer/single-instance.js",
       "multiplayer/net/signaling.js",
-      "multiplayer/remote-cars.js",
-      "multiplayer/multiplayer.bundle.js",
+      "multiplayer/transport-local.js",
+      "multiplayer/official-signaling.js",
     ];
     const mainAt = html.indexOf('src="./main.bundle.js');
     must(mainAt >= 0, "main.bundle.js is missing from the page");
 
-    for (const file of [...beforeMain, ...afterMain]) {
+    for (const file of beforeMain) {
       must(
         fs.existsSync(distFile(file)),
         `missing dist/${file}`
       );
       const at = html.indexOf(`src="./${file}`);
       must(at >= 0, `page does not load ${file}`);
-      if (beforeMain.includes(file)) {
-        must(at < mainAt, `${file} must load before main.bundle.js`);
-      } else {
-        must(at > mainAt, `${file} must load after main.bundle.js`);
-      }
+      must(at < mainAt, `${file} must load before main.bundle.js`);
     }
 
-    must(
-      fs.existsSync(distFile("multiplayer/ui.css")),
-      "missing dist/multiplayer/ui.css"
-    );
-    must(
-      html.includes('href="./multiplayer/ui.css"'),
-      "page does not load multiplayer/ui.css"
-    );
+    for (const file of [
+      "multiplayer/shim.js",
+      "multiplayer/multiplayer.bundle.js",
+      "multiplayer/ui.css",
+    ]) {
+      must(
+        !html.includes(file),
+        `the custom multiplayer file ${file} must not load`
+      );
+    }
   });
 
   await check("0.6.3 bundles carry the lag patches", () => {
@@ -213,6 +203,11 @@ function distFile(relativePath) {
     must(
       worker.includes("(15&t.frames)===0"),
       "worker keyframe sampling is missing"
+    );
+    must(
+      main.includes("PolyTrackOfficialSignaling.hostWebSocket") &&
+        main.includes("PolyTrackOfficialSignaling.joinWebSocket"),
+      "official multiplayer signaling bridge is missing"
     );
   });
 
