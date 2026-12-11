@@ -76,8 +76,10 @@ const STRIPE_RESTORE_TO =
 const RESET_FROM =
   'for(const e of(0,R.gn)(this,Yr,"f")){null!=e.car&&(e.car.dispose(),e.car=null);const t=(0,R.gn)(this,ar,"f").getStartTransform();';
 
+// Only a replay that belongs to the current recording may be rewound; a
+// different ghost must go through the swap and rebuild below.
 const RESET_TO =
-  'for(const e of(0,R.gn)(this,Yr,"f")){if(null!=e.car&&null!=e.replay){const r=e.replay.replay.sample(0);if(null!=r){e.car.setCarState(r,!0),e.car.setVisible(!0),e.car.isPaused=!1,e.hasEnded=!1;continue}}null!=e.car&&(e.car.dispose(),e.car=null);const t=(0,R.gn)(this,ar,"f").getStartTransform();';
+  'for(const e of(0,R.gn)(this,Yr,"f")){if(null!=e.car&&null!=e.replay&&e.settings.recording==e.replay.recording){const r=e.replay.replay.sample(0);if(null!=r){e.car.setCarState(r,!0),e.car.setVisible(!0),e.car.isPaused=!1,e.hasEnded=!1,e.loadedFrames=0;continue}}null!=e.car&&(e.car.dispose(),e.car=null);const t=(0,R.gn)(this,ar,"f").getStartTransform();';
 
 // Ghosts used to simulate 10,000 frames past the end of their recording. Two
 // seconds is enough for a slow worker to catch up.

@@ -251,6 +251,22 @@ addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
   );
 });
 
+addTest("A start reset rewinds a ghost only when its replay matches", () => {
+  ensure(
+    bundle.includes("null!=e.replay&&e.settings.recording==e.replay.recording"),
+    "a reset must not rewind a replay from a different recording"
+  );
+  // A stale replay must still go through the swap and rebuild that follows.
+  ensure(
+    bundle.includes("e.settings.recording!=e.replay?.recording&&(null!=e.carId&&"),
+    "a changed recording must still drop the old replay and car"
+  );
+  ensure(
+    bundle.includes("e.hasEnded=!1,e.loadedFrames=0;continue"),
+    "a rewound ghost must reset its loaded frame count"
+  );
+});
+
 // The shipped replay buffer, extracted from the bundle so the real decimation
 // and interpolation code runs rather than a copy of it.
 function ghostReplayFixture(diag) {
