@@ -120,15 +120,20 @@ export async function handleV6Request({
     init.signal = AbortSignal.timeout(15000);
   }
 
-  let upstream;
-  try {
-    upstream = await fetchImpl(
-      apiOrigin + path + officialQuery(path, search, method),
-      init
-    );
-  } catch {
-    return { status: 502, text: "Upstream unavailable" };
+  const target = apiOrigin + path + officialQuery(path, search, method);
+  async function attempt() {
+    try {
+      return await fetchImpl(target, init);
+    } catch {
+      return null;
+    }
   }
+
+  let upstream = await attempt();
+  /* One retry keeps a short official hiccup from reaching the game as
+   * "Failed to load leaderboard". Uploads are never repeated here. */
+  if (read && (!upstream || upstream.status >= 500)) upstream = await attempt();
+  if (!upstream) return { status: 502, text: "Upstream unavailable" };
 
   const text = await upstream.text();
   if (upstream.ok && text) {

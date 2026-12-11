@@ -185,6 +185,44 @@ function distFile(relativePath) {
     );
   });
 
+  await check("a short upstream failure is retried for reads", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      if (calls === 1) return new Response("busy", { status: 503 });
+      return new Response(
+        JSON.stringify({ total: 1, entries: [{ id: 9, verifiedState: 1 }] }),
+        { status: 200, headers: { "content-type": "application/json" } }
+      );
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "?trackId=abc",
+      method: "GET",
+      bodyText: "",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 2, `expected one retry, got ${calls} calls`);
+    must(result.status === 200 && result.json, "the retry did not recover");
+  });
+
+  await check("an upload is not retried", async () => {
+    let calls = 0;
+    const fakeFetch = async () => {
+      calls += 1;
+      return new Response("busy", { status: 503 });
+    };
+    const result = await v6.handleV6Request({
+      path: "/v6/leaderboard",
+      search: "",
+      method: "POST",
+      bodyText: "version=0.6.3",
+      fetchImpl: fakeFetch,
+    });
+    must(calls === 1, `an upload ran ${calls} times`);
+    must(result.status === 503, `upload status changed to ${result.status}`);
+  });
+
   await check("v6 uploads pass through for official verification", async () => {
     const calls = [];
     const fakeFetch = async (url, init) => {
