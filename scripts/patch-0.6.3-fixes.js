@@ -127,6 +127,12 @@ function patchMain(source) {
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");
+  source = replaceOnce(
+    source,
+    'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',
+    'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return window.PolyTrackOfficialSignaling.hostWebSocket()}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return window.PolyTrackOfficialSignaling.joinWebSocket()}',
+    "official multiplayer signaling bridge"
+  );
   source = replaceOnce(source, PLAY_FROM, PLAY_TO, "ghost play sampling");
   source = replaceOnce(source, WATCH_FROM, WATCH_TO, "ghost watch sampling");
   source = replaceOnce(

@@ -19,6 +19,27 @@ export const V5_VERSION = "0.5.2";
  * to its default car). */
 export const DEFAULT_CAR_COLORS = "555555555555555555555555";
 
+/* The official client asks the server for ICE servers before it builds the
+ * peer connection. A public STUN server is enough for most home networks. */
+export const DEFAULT_ICE_SERVERS = [
+  { urls: "stun:stun.l.google.com:19302" },
+  {
+    urls: "turn:openrelay.metered.ca:80",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turn:openrelay.metered.ca:443",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+  {
+    urls: "turns:openrelay.metered.ca:443",
+    username: "openrelayproject",
+    credential: "openrelayproject",
+  },
+];
+
 export function isV6Path(path) {
   return typeof path === "string" && path.startsWith(V6_PREFIX);
 }
@@ -38,7 +59,7 @@ export function localV6Response(path, method) {
     return { status: 200, json: trackOfTheWeekPayload() };
   }
   if (path === "/v6/iceServers" && method === "GET") {
-    return { status: 200, json: [] };
+    return { status: 200, json: DEFAULT_ICE_SERVERS };
   }
   if (path === "/v6/verifyRecordings" && method === "POST") {
     return { status: 403, text: "User is not a verifier" };
