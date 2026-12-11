@@ -38,13 +38,13 @@ const PLAY_FROM =
   'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames;for(let n=e.car.getTime().numberOfFrames+1;n<=t;n++){const t=e.replay?.replay.getFrame(n);if(null==t){e.hasEnded=!0,e.car.setVisible(!1);break}e.car.setCarState(t,!1)}e.car.update(n)}';
 
 const PLAY_TO =
-  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames,n=e.replay?.replay.sample(t);if(null==n){const lastFrame=null!=e.maxFrames?e.maxFrames:null;null==e.carId&&null!=lastFrame&&e.loadedFrames>=lastFrame&&t>lastFrame&&(e.hasEnded=!0,e.car.setVisible(!1))}else e.car.setCarState(n,n.smooth===!0);e.car.update(t)}';
+  'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames,n=e.replay?.replay.sample(t);if(null==n){const lastFrame=null!=e.maxFrames?e.maxFrames:null;null==e.carId&&null!=lastFrame&&e.loadedFrames>=lastFrame&&t>lastFrame&&(e.hasEnded=!0,e.car.setVisible(!1))}else e.car.setCarState(n,!n.smooth);e.car.update(t)}';
 
 const WATCH_FROM =
   'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.getFrame(e);null!=n&&t.car.setCarState(n,n.frames!=t.car.getTime().numberOfFrames&&n.frames!=t.car.getTime().numberOfFrames+1)}};';
 
 const WATCH_TO =
-  'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.sample(e);null!=n&&t.car.setCarState(n,n.smooth===!0)}};';
+  'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.sample(e);null!=n&&t.car.setCarState(n,!n.smooth)}};';
 
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
@@ -71,6 +71,12 @@ function patchMain(source) {
       REPLAY_CLASS +
       'if(location.search.includes("replaytest"))window.__PolyTrackReplayBuffer=qt;',
     "replay keyframe buffer"
+  );
+  source = replaceOnce(
+    source,
+    'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setCarStyle(e.carStyle),this.setIsVerifier(e.isVerifier))',
+    'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
+    "preserve local car style during profile sync"
   );
   source = replaceOnce(source, PLAY_FROM, PLAY_TO, "ghost play sampling");
   source = replaceOnce(source, WATCH_FROM, WATCH_TO, "ghost watch sampling");
