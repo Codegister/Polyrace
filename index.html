@@ -103,6 +103,9 @@
         <!-- Web SQLite component. The Android build uses the SQLite plugin;
              on the web it needs this element and its WASM file in ./assets. -->
         <script type="module" src="./jeep-esm/jeep-sqlite.js"></script>
+        <!-- Resolves the API base before the game starts: `/api/` on the
+             Worker/preview, the public backend on static hosts. -->
+        <script src="./api-base.js"></script>
         <!-- The 0.6.3 game. -->
         <script defer="defer" src="./main.bundle.js?v=0.6.3"></script>
     </head>

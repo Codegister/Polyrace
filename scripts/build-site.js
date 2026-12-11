@@ -14,6 +14,9 @@ const outDir = path.join(repoRoot, "dist");
 // Top-level entries that make up the shipped game.
 const PUBLIC_ENTRIES = [
   "index.html",
+  "api-base.js",
+  "api-v6.mjs",
+  "api-v6-client.js",
   "main.bundle.js",
   "simulation_worker.bundle.js",
   "error_screen.bundle.js",

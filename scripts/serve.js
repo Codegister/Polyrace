@@ -63,6 +63,9 @@ const policyPromise = import(
 const quarantinePromise = import(
   require("url").pathToFileURL(path.join(__dirname, "..", "worker", "leaderboard-quarantine.mjs")).href
 );
+const v6Promise = import(
+  require("url").pathToFileURL(path.join(__dirname, "..", "api-v6.mjs")).href
+);
 
 function proxyApi(req, res) {
   const url = new URL(req.url, "http://localhost");
@@ -78,6 +81,30 @@ function proxyApi(req, res) {
       const [policy, quarantineModule] = await Promise.all([policyPromise, quarantinePromise]);
       const quarantined = policy.parseQuarantine(quarantineModule.default);
       const body = Buffer.concat(chunks);
+      const apiPath = url.pathname.slice("/api".length);
+      if (apiPath.startsWith("/v6/")) {
+        const v6 = await v6Promise;
+        const result = await v6.handleV6Request({
+          path: apiPath,
+          search: url.search,
+          method: req.method,
+          bodyText: body.toString("utf8"),
+          apiOrigin: API_ORIGIN,
+          fetchImpl: fetch,
+        });
+        if (result.json !== undefined) {
+          const payload = Buffer.from(JSON.stringify(result.json));
+          res.writeHead(result.status, {
+            "content-type": "application/json; charset=utf-8",
+            "cache-control": "no-store",
+            "content-length": payload.length,
+          });
+          return res.end(payload);
+        }
+        return send(res, result.status, result.text || "", {
+          "content-type": "text/plain; charset=utf-8",
+        });
+      }
 
       let search = url.search;
       if (isLeaderboard && isRead) {

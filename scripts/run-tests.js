@@ -95,9 +95,12 @@ addTest("Game API is served from our own origin", () => {
   );
 });
 
-addTest("Backend base resolves to the proxy or the public backend by host", () => {
+addTest("Backend base resolves to the proxy or the static shim by host", () => {
   const src = fs.readFileSync(path.join(repoRoot, "api-base.js"), "utf8");
-  const sandbox = { location: { hostname: "htmlunblockedgames.github.io" } };
+  const sandbox = {
+    location: { hostname: "htmlunblockedgames.github.io" },
+    console: { error() {} },
+  };
   vm.runInNewContext(src, sandbox);
 
   const resolve = sandbox.__POLYTRACK_RESOLVE_API_BASE__;
@@ -106,9 +109,8 @@ addTest("Backend base resolves to the proxy or the public backend by host", () =
     "api-base.js must expose __POLYTRACK_RESOLVE_API_BASE__ for tests"
   );
   ensure(
-    resolve("htmlunblockedgames.github.io") ===
-      "https://polytrack-backend.htmlunblockedgames.workers.dev/",
-    "GitHub Pages has no /api/ proxy, so it must use the public backend"
+    resolve("htmlunblockedgames.github.io") === "./api/",
+    "GitHub Pages has no /api/ proxy, so it must use the client-side shim"
   );
   ensure(resolve("localhost") === "/api/", "Local development must keep the /api/ proxy");
   ensure(
@@ -117,9 +119,12 @@ addTest("Backend base resolves to the proxy or the public backend by host", () =
   );
   ensure(resolve("") === "/api/", "An unknown/empty host must keep the current default");
   ensure(
-    sandbox.__POLYTRACK_API_BASE__ ===
-      "https://polytrack-backend.htmlunblockedgames.workers.dev/",
+    sandbox.__POLYTRACK_API_BASE__ === "./api/",
     "Loading the script must set __POLYTRACK_API_BASE__ from location.hostname"
+  );
+  ensure(
+    sandbox.__POLYTRACK_STATIC_HOST__ === true,
+    "GitHub Pages must enable the client-side shim"
   );
 });
 
@@ -131,7 +136,7 @@ addTest("Static-host API fallback is wired into the page and bundle", () => {
     "api-base.js must be loaded before main.bundle.js"
   );
   ensure(
-    bundle.includes('window.__POLYTRACK_API_BASE__ || "/api/"'),
+    bundle.includes("window.__POLYTRACK_API_BASE__"),
     "main.bundle.js must resolve the API base at runtime"
   );
 });
