@@ -20,7 +20,7 @@
     {
       "name": "api-v6.mjs",
       "type": "esm",
-      "path": "./api-v6.mjs"
+      "path": "./worker/api-v6.mjs"
     }
   ],
   "assetsDirectory": "./dist",

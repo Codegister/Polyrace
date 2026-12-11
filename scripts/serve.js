@@ -64,7 +64,7 @@ const quarantinePromise = import(
   require("url").pathToFileURL(path.join(__dirname, "..", "worker", "leaderboard-quarantine.mjs")).href
 );
 const v6Promise = import(
-  require("url").pathToFileURL(path.join(__dirname, "..", "api-v6.mjs")).href
+  require("url").pathToFileURL(path.join(__dirname, "..", "worker", "api-v6.mjs")).href
 );
 
 function proxyApi(req, res) {
@@ -89,7 +89,6 @@ function proxyApi(req, res) {
           search: url.search,
           method: req.method,
           bodyText: body.toString("utf8"),
-          apiOrigin: API_ORIGIN,
           fetchImpl: fetch,
         });
         if (result.json !== undefined) {
@@ -102,7 +101,7 @@ function proxyApi(req, res) {
           return res.end(payload);
         }
         return send(res, result.status, result.text || "", {
-          "content-type": "text/plain; charset=utf-8",
+          "content-type": result.contentType || "text/plain; charset=utf-8",
         });
       }
 
