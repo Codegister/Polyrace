@@ -75,7 +75,7 @@
     // keeps the immediate surroundings (road under the car, nearby barriers)
     // from popping when the cone happens to point away from them. Nothing
     // behind the camera plane is ever in it.
-    radius: 140,
+    radius: 40,
     // How far in front of the camera parts are loaded. Beyond this, even a
     // part straight down the track is not drawn.
     farRadius: 450,
@@ -407,9 +407,13 @@
     // slope does not make a part that is still ahead in x/z look behind the
     // camera and vanish before it is really behind the car. The forward-only
     // rule itself stays: nothing behind the camera plane is ever loaded.
+    // The near bubble is a sphere around the car: parts inside it load in
+    // every direction, so loops, hairpins and vertical sections keep their
+    // nearby geometry instead of dropping it for being "behind".
+    if (distance2 <= p.radius2) return true;
     var horizontalDot = dx * p.forwardX + dz * p.forwardZ;
     if (horizontalDot <= 0) return false;
-    return distance2 <= p.radius2 || horizontalDot * horizontalDot >= p.cosFar2 * distance2;
+    return horizontalDot * horizontalDot >= p.cosFar2 * distance2;
   }
 
   // Freeze the camera state a re-pack works from, so a pack spread over
