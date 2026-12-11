@@ -81,6 +81,10 @@ function distFile(relativePath) {
       `GitHub Pages must use the public relay, got ${relay}`
     );
     must(
+      !/preview/i.test(relay),
+      `the relay must be a published host, not a preview: ${relay}`
+    );
+    must(
       sandbox.__POLYTRACK_API_BASE__ === relay,
       "the loaded page must set the relay on GitHub Pages"
     );

@@ -22,8 +22,9 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   whose `verifiedState` is not `1` is dropped, so the board only lists runs the official
   server replayed to the finish. Uploads pass through so the official verifier judges
   them. A purely static host (GitHub Pages, plain Netlify) has no Worker, so `api-base.js`
-  uses the small CORS relay in `relay/` (deploy it with `relay.manifest.json`) for those
-  hosts. See `API.md` for the wire format.
+  uses the small CORS relay in `relay/` for those hosts. The relay is published to
+  Freebuff Sites production at `https://polyrace-1t4dlm.freebuff.site/api/` (deploy it
+  with `relay.manifest.json`). See `API.md` for the wire format.
 * **Readable page metadata.** `index.html` carries a title, description, rating and
   Open Graph tags, plus a short boot screen with real text. That gives content
   classifiers something to read: the game itself renders entirely into a canvas, so
@@ -72,6 +73,7 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | `worker/index.js` | Worker fetch handler that serves `dist/` via the `ASSETS` binding. |
 | `worker/api-v6.mjs` | Official 0.6.3 API client; forces verified-only leaderboard reads. |
 | `relay/index.js` | Standalone CORS relay with the same v6 rule, for static hosts. |
+| `relay.manifest.json` | Deploy manifest for the relay (published Freebuff site). |
 | `sites.manifest.json` | Deploy manifest (Worker + `dist/` assets). |
 
 ### Commands
@@ -352,6 +354,11 @@ the live site contains game files only and a failing test blocks the deploy.
 `codegister.github.io` is a different registrable domain from `freebuff.page` and
 sits on the Public Suffix List, so filters classify it separately from any other
 GitHub Pages site.
+
+The Pages build has no Worker, so it calls the published relay at
+`https://polyrace-1t4dlm.freebuff.site/api/`. That is the production environment of
+the Polyrace site on Freebuff Sites (manifest `relay.manifest.json`), not a preview
+URL. Redeploy the relay there after a change to `relay/` or `worker/api-v6.mjs`.
 
 ### Option B — Freebuff Sites (historical, blocked at school)
 
