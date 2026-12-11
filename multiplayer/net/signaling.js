@@ -3,8 +3,8 @@
  *
  * WebRTC needs one thing before two machines can talk: a way to exchange an
  * SDP offer, an answer and ICE candidates. The official 0.6.3 build uses
- * Kodub's server for that; this mirror must not, and a GitHub Pages deployment
- * has no server of its own.
+ * the game's own server for that; this mirror must not, and a GitHub Pages
+ * deployment has no server of its own.
  *
  * The relay below is a public pub/sub (ntfy.sh by default). It is used
  * strictly for signaling: a handful of small JSON messages per room. Gameplay

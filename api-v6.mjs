@@ -57,7 +57,7 @@ function trackOfTheWeekPayload() {
       // official Summer 1 leaderboard.
       trackId: "5803f9e963625804e3de3246d043dc7dde847aa32e991f7f7326b0453f1fa038",
       name: "Summer 1",
-      author: "Kodub",
+      author: "PolyTrack",
       lastModified: null,
       environment: 0,
       thumbnailUrl: "images/official_tracks.jpg",
