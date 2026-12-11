@@ -9,8 +9,8 @@
  * createInvite / joinInvite / acceptJoin / declineJoin / iceCandidate /
  * joinDisconnect, and this module keeps those names and payload shapes.
  *
- * The one difference is where signaling lives. Kodub's server is not ours to
- * use, so the JSON messages travel over whatever room transport the page
+ * The one difference is where signaling lives. The original service is not
+ * ours to use, so the JSON messages travel over whatever room transport the page
  * already has (BroadcastChannel for same-browser tabs, Ably for real online
  * play). Gameplay never depends on that transport: it runs peer to peer over
  * the data channels.

@@ -1,10 +1,10 @@
-# PolyTrack 0.5.2 Legacy API (Kodub backend)
+# PolyTrack 0.5.2 Legacy API
 
-This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so you can stand up a drop-in replacement for the original Kodub API. All line references below point back to `main.bundle.js` for traceability.
+This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so you can stand up a drop-in replacement for the original game API. All line references below point back to `main.bundle.js` for traceability.
 
 ## Runtime overview
 
-- **Base URL** – Every request is sent to `https://vps.kodub.com/` (`vu`) and tagged with the current game version `bu` (`fu.rE + yu`, currently `0.5.2`; `main.bundle.js:24881-24890`).
+- **Base URL** – Every request is sent to `https://<legacy-host>/` (`vu`) and tagged with the current game version `bu` (`fu.rE + yu`, currently `0.5.2`; `main.bundle.js:24881-24890`).
 - **Physics revision** – `fu.l$.M` (`Au`) captures the physics build number and is validated up-front (`main.bundle.js:24889-24892`). It is not sent to the API but explains why replay validation is strict.
 - **Determinism gate** – The API client (`ZU`) refuses to hit mutating endpoints unless `determinismState === HT.Ok` (`main.bundle.js:44475-44483`, `37764-37776`). Determinism is established by running a local replay/asset self-test (`main.bundle.js:50510-50539`).
 - **Timeouts & payload limits** – Every `XMLHttpRequest` is given a 20 s timeout (`qU`, `main.bundle.js:44474-44487`), and uploaded recordings must stay under 10 000 encoded bytes (`YU`, `main.bundle.js:44475-44477` + `44639-44647`).
@@ -23,7 +23,7 @@ This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so y
 
 ### `GET /leaderboard`
 
-- **Request**: `https://vps.kodub.com/leaderboard?version={bu}&trackId={id}&skip={n}&amount={m}[&onlyVerified={bool}][&userTokenHash={sha256(token)}]` (`main.bundle.js:44479-44533`).
+- **Request**: `https://<legacy-host>/leaderboard?version={bu}&trackId={id}&skip={n}&amount={m}[&onlyVerified={bool}][&userTokenHash={sha256(token)}]` (`main.bundle.js:44479-44533`).
   - `trackId` is the internal track identifier (matches the folder/file id the client is playing).
   - `skip`/`amount` control pagination (the UI now always asks for the first 10, but the API still paginates).
   - `onlyVerified` is still supported even though the UI no longer exposes a toggle; pass `true`/`false` as literal strings.
@@ -72,7 +72,7 @@ This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so y
 
 ### `GET /recordings`
 
-- **Request**: `https://vps.kodub.com/recordings?version={bu}&recordingIds=12,34,...` (`main.bundle.js:44575-44627`). Only allowed when determinism is `Ok`.
+- **Request**: `https://<legacy-host>/recordings?version={bu}&recordingIds=12,34,...` (`main.bundle.js:44575-44627`). Only allowed when determinism is `Ok`.
 - **Response**: Array matching the order of `recordingIds`; each entry is either `null` or:
   ```jsonc
   {
@@ -103,7 +103,7 @@ This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so y
 
 ### `GET /user`
 
-- **Request**: `https://vps.kodub.com/user?version={bu}&userToken={token}` (`main.bundle.js:44801-44839`).
+- **Request**: `https://<legacy-host>/user?version={bu}&userToken={token}` (`main.bundle.js:44801-44839`).
 - **Response**: Either `null` (unknown token) or `{ "name": string, "carColors": "24 hex chars", "isVerifier": bool }`.
   - The client validates `name` length (1–50) and that `carColors` parses, so your replacement should match those expectations.
 
@@ -126,7 +126,7 @@ This document reverse-engineers the bundled 0.5.2 client (`main.bundle.js`) so y
 - **Verification statuses** – The client sends `VT.Invalid` (2), `VT.InvalidDuplicate` (3), etc., depending on simulation results (`main.bundle.js:45584-45605`). Your backend should persist those exact codes to stay compatible with `GET /recordings`.
 - **Host allow-list** – Although unrelated to the HTTP API, the build still distinguishes official vs. unofficial hosts when deciding whether to surface the “unofficial build” banner and whether leaderboard calls are permitted. If you deploy on a different domain, remember to update the host regexes (`main.bundle.js:37701-37745`) or keep the same canonical URLs.
 
-Armed with the above, you can swap in your own infrastructure (GitHub Pages front-end + custom API) while keeping the client binary untouched. Mirror the request/response shapes verbatim and honour the determinism/timing constraints, and the game will treat your backend exactly like the original Kodub service.
+Armed with the above, you can swap in your own infrastructure (GitHub Pages front-end + custom API) while keeping the client binary untouched. Mirror the request/response shapes verbatim and honour the determinism/timing constraints, and the game will treat your backend exactly like the original service.
 
 ## Call-site checklist (sanity re-check)
 
