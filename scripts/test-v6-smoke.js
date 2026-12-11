@@ -217,6 +217,15 @@ function distFile(relativePath) {
         "application/x-www-form-urlencoded",
       "upload content type changed"
     );
+    const target = new URL(calls[0].url);
+    must(
+      !target.searchParams.has("onlyVerified"),
+      "the read filter must not be added to an upload"
+    );
+    must(
+      calls[0].init.headers.origin === "https://app-polytrack.kodub.com",
+      "the upload is not attributed to the official server"
+    );
   });
 
   await check("page loads the lag helpers and official multiplayer bridge", () => {
