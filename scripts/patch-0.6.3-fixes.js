@@ -17,6 +17,7 @@
 
 const fs = require("fs");
 const path = require("path");
+const vm = require("vm");
 
 const repoRoot = path.resolve(__dirname, "..");
 const mainPath = path.join(repoRoot, "dist", "main.bundle.js");
@@ -56,7 +57,7 @@ const STRIPE_FROM =
   'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const n=document.createElement("canvas");';
 
 const STRIPE_TO =
-  'const stripeTextureCache=new Map;Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
+  'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const stripeTextureCache=Oe.textureCache||(Oe.textureCache=new Map);if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
 
 const STRIPE_END_FROM =
   'else console.error("Failed to get 2d-context for car texture");return i},Ve=function(e){';
@@ -68,7 +69,7 @@ const STRIPE_RESTORE_FROM =
   '(()=>{(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
 
 const STRIPE_RESTORE_TO =
-  '(()=>{stripeTextureCache.clear(),(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
+  '(()=>{Oe.textureCache&&Oe.textureCache.clear(),(0,l.gn)(this,Se,"f").dispose(),(0,l.GG)(this,Se,(0,l.gn)(B,B,"m",Oe).call(B,a,';
 
 // A start reset rewinds the ghost cars instead of disposing and rebuilding
 // them, which allocated two cameras, a particle buffer, four skid trails and
@@ -168,14 +169,29 @@ function patchWorker(source) {
   return source;
 }
 
+// A patch that inserts a declaration in the middle of an expression makes the
+// whole bundle a syntax error; browsers then show "Unexpected keyword 'const'"
+// and nothing runs. Refuse to ship a bundle that does not parse.
+function assertParses(source, label) {
+  try {
+    new vm.Script(source, { filename: label });
+  } catch (err) {
+    throw new Error(`${label} does not parse after patching: ${err.message}`);
+  }
+}
+
 function main() {
   if (!fs.existsSync(mainPath) || !fs.existsSync(workerPath)) {
     throw new Error("dist bundles are missing; run npm run build first");
   }
   const mainSource = fs.readFileSync(mainPath, "utf8");
   const workerSource = fs.readFileSync(workerPath, "utf8");
-  fs.writeFileSync(mainPath, patchMain(mainSource));
-  fs.writeFileSync(workerPath, patchWorker(workerSource));
+  const patchedMain = patchMain(mainSource);
+  const patchedWorker = patchWorker(workerSource);
+  assertParses(patchedMain, "dist/main.bundle.js");
+  assertParses(patchedWorker, "dist/simulation_worker.bundle.js");
+  fs.writeFileSync(mainPath, patchedMain);
+  fs.writeFileSync(workerPath, patchedWorker);
   console.log("Patched dist/main.bundle.js and dist/simulation_worker.bundle.js");
 }
 
