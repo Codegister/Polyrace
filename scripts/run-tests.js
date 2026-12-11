@@ -216,15 +216,40 @@ addTest("The in-game loading bar credits the author", () => {
   );
 });
 
-skipTest(
-  "The car stripe texture is shared across cars",
-  "the 0.6.3 bundle builds its own car textures; the 0.5.2 shared-texture patch is not ported"
-);
+addTest("The car stripe texture is shared across cars", () => {
+  ensure(
+    bundle.includes("const stripeTextureCache=new Map;Oe=function(e,t){"),
+    "createTexture must cache the pattern texture instead of building a 2048x2048 one per car"
+  );
+  ensure(
+    bundle.includes("stripeTextureCache.has(t)"),
+    "a second car with the same pattern must reuse the cached texture"
+  );
+  ensure(
+    bundle.includes("return i.dispose=function(){},stripeTextureCache.set(t,i),i}"),
+    "the shared texture must outlive the car that built it"
+  );
+  ensure(
+    bundle.includes("stripeTextureCache.clear()"),
+    "a lost WebGL context must drop the cached textures"
+  );
+});
 
-skipTest(
-  "A start reset reuses ghost cars instead of rebuilding them",
-  "the 0.6.3 bundle has no start-reset ghost rewind; that 0.5.2 patch is not ported"
-);
+addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
+  ensure(
+    bundle.includes("e.replay.replay.sample(0)") &&
+      bundle.includes("e.car.setCarState(r,!0)"),
+    "the reset must rewind an existing ghost car to the first replay frame"
+  );
+  ensure(
+    bundle.includes("As.set(this,120)"),
+    "ghosts must not ask the worker to simulate 10,000 frames past the recording"
+  );
+  ensure(
+    bundle.includes("(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&("),
+    "a ghost's worker car must be released when its recording finishes"
+  );
+});
 
 // The shipped replay buffer, extracted from the bundle so the real decimation
 // and interpolation code runs rather than a copy of it.
