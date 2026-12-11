@@ -191,6 +191,10 @@ function distFile(relativePath) {
     must(main.includes("PolyTrackTrack.register"), "track stream hook is missing");
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
     must(main.includes("ghostStateBytes"), "replay diagnostic helper is missing");
+    must(
+      main.includes("__PolyTrackRecording"),
+      "recording test hook is missing"
+    );
     const worker = fs.readFileSync(
       distFile("simulation_worker.bundle.js"),
       "utf8"

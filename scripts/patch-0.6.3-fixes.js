@@ -64,6 +64,12 @@ function patchMain(source) {
   );
   source = replaceOnce(
     source,
+    'class v{constructor(e){i.add(this),',
+    'class v{constructor(e){window.__PolyTrackRecording=v,i.add(this),',
+    "recording class hook"
+  );
+  source = replaceOnce(
+    source,
     REPLAY_FROM,
     "var Kt;Kt=new WeakMap;" +
       GHOST_STATE_BYTES +
