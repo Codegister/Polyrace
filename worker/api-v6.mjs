@@ -41,6 +41,17 @@ export function isV6Path(path) {
   return typeof path === "string" && path.startsWith(V6_PREFIX);
 }
 
+/* Track of the Week serves its track file and images from the official server.
+ * Those paths are not in READ_PATHS (they carry a hash, not a fixed name),
+ * so they are matched by prefix instead. */
+export function isTrackOfTheWeekAsset(path) {
+  return (
+    typeof path === "string" &&
+    (path.startsWith("/v6/trackOfTheWeek/track/") ||
+      path.startsWith("/v6/trackOfTheWeek/image/"))
+  );
+}
+
 function isLeaderboardRead(path) {
   return path === "/v6/leaderboard" || path === "/v6/leaderboardUserEntry";
 }
@@ -95,6 +106,7 @@ export async function handleV6Request({
   bodyText,
   apiOrigin = OFFICIAL_API_ORIGIN,
   fetchImpl = fetch,
+  relayBase = null,
 }) {
   const read = method === "GET" || method === "HEAD";
   if (!isV6Path(path)) return { status: 404, text: "Not Found" };
@@ -144,6 +156,22 @@ export async function handleV6Request({
       }
       if (path === "/v6/leaderboardUserEntry") {
         return { status: upstream.status, json: keepVerifiedUserEntry(parsed) };
+      }
+      if (path === "/v6/trackOfTheWeek" && relayBase) {
+        const base = String(relayBase).replace(/\/$/, "");
+        const current = parsed && parsed.current;
+        if (current && typeof current === "object") {
+          for (const field of ["thumbnailUrl", "coverUrl", "trackUrl"]) {
+            const value = current[field];
+            if (typeof value === "string") {
+              current[field] = value.replace(
+                "https://vps.kodub.com",
+                base + "/api"
+              );
+            }
+          }
+        }
+        return { status: upstream.status, json: parsed };
       }
       return { status: upstream.status, json: parsed };
     } catch {
