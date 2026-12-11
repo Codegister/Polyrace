@@ -12,9 +12,10 @@
  *   3. the public relay on static hosts (GitHub Pages, Netlify, ...).
  */
 (function (global) {
-  // Public relay that runs `worker/index.js`. It has no host allow-list, so the
-  // same URL serves GitHub Pages and any other static copy of the game.
-  var RELAY_API = "https://polyrace-1t4dlm-preview.freebuff.site/api/";
+  // Public relay published from `relay.manifest.json`. It has no host
+  // allow-list, so the same URL serves GitHub Pages and any other static copy
+  // of the game. This is the production host, not a preview.
+  var RELAY_API = "https://polyrace-1t4dlm.freebuff.site/api/";
 
   // Hosts whose own origin serves the `/api/` proxy from worker/index.js.
   // `freebuff.site` is the preview host used by scripts/serve.js.

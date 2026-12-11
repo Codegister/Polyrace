@@ -45,11 +45,12 @@ function isLeaderboardRead(path) {
   return path === "/v6/leaderboard" || path === "/v6/leaderboardUserEntry";
 }
 
-/* Build the upstream query. A leaderboard read always asks for verified runs,
- * whatever the client sent, so pending and invalid rows can never appear. */
-export function officialQuery(path, search) {
+/* Build the upstream query. A leaderboard GET always asks for verified runs,
+ * whatever the client sent, so pending and invalid rows can never appear.
+ * An upload keeps its own query: the verified filter is a read rule only. */
+export function officialQuery(path, search, method) {
   const params = new URLSearchParams(search || "");
-  if (isLeaderboardRead(path)) {
+  if (method !== "POST" && isLeaderboardRead(path)) {
     params.set("version", V6_VERSION);
     params.set("onlyVerified", "true");
   }
@@ -119,15 +120,20 @@ export async function handleV6Request({
     init.signal = AbortSignal.timeout(15000);
   }
 
-  let upstream;
-  try {
-    upstream = await fetchImpl(
-      apiOrigin + path + officialQuery(path, search),
-      init
-    );
-  } catch {
-    return { status: 502, text: "Upstream unavailable" };
+  const target = apiOrigin + path + officialQuery(path, search, method);
+  async function attempt() {
+    try {
+      return await fetchImpl(target, init);
+    } catch {
+      return null;
+    }
   }
+
+  let upstream = await attempt();
+  /* One retry keeps a short official hiccup from reaching the game as
+   * "Failed to load leaderboard". Uploads are never repeated here. */
+  if (read && (!upstream || upstream.status >= 500)) upstream = await attempt();
+  if (!upstream) return { status: 502, text: "Upstream unavailable" };
 
   const text = await upstream.text();
   if (upstream.ok && text) {
