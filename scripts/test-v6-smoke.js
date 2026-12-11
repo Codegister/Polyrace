@@ -302,6 +302,25 @@ function distFile(relativePath) {
     );
   });
 
+  await check("the garage does not keep every car texture alive", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+      ),
+      "each car must build the 2048x2048 pattern texture it asks for"
+    );
+    must(
+      !main.includes("PolyTrackStripeTextures") &&
+        !main.includes("stripeTextureCache"),
+      "pattern textures must not be kept in a shared cache; the garage previews all 16 patterns (256 MiB) and iOS Safari kills the tab"
+    );
+    must(
+      main.includes('(0,l.gn)(this,Se,"f").dispose()'),
+      "a car must dispose its pattern texture so the garage previews free their memory"
+    );
+  });
+
   if (failures > 0) {
     console.error(`\n${failures} check(s) failed.`);
     process.exitCode = 1;
