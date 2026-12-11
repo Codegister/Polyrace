@@ -200,6 +200,18 @@ function distFile(relativePath) {
       distFile("simulation_worker.bundle.js"),
       "utf8"
     );
+    for (const [name, source] of [
+      ["main.bundle.js", main],
+      ["simulation_worker.bundle.js", worker],
+    ]) {
+      let parses = true;
+      try {
+        new vm.Script(source);
+      } catch (err) {
+        parses = false;
+      }
+      must(parses, `${name} must parse as JavaScript`);
+    }
     must(
       worker.includes("(15&t.frames)===0"),
       "worker keyframe sampling is missing"

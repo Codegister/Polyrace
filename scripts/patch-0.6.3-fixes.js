@@ -53,10 +53,10 @@ const WATCH_TO =
 // canvas each time. Pattern textures hold no car colours, so they are shared;
 // their dispose is a no-op so one car cannot free the texture of another.
 const STRIPE_FROM =
-  'Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const n=document.createElement("canvas");';
+  '},Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const n=document.createElement("canvas");';
 
 const STRIPE_TO =
-  'const stripeTextureCache=new Map;Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
+  '};const stripeTextureCache=new Map;Oe=function(e,t){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");if(stripeTextureCache.has(t))return stripeTextureCache.get(t);const n=document.createElement("canvas");';
 
 const STRIPE_END_FROM =
   'else console.error("Failed to get 2d-context for car texture");return i},Ve=function(e){';
