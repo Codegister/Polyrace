@@ -255,6 +255,7 @@
  * Random and the four colour panels; these two pieces add the profile header
  * shown in the reference layout.
  */
+.customization-ui > .top > .mp-garage-switch,
 .customization > .top > .mp-garage-switch {
   float: right;
   margin-right: 8px;

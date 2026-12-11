@@ -4,7 +4,7 @@
   "private": true,
   "scripts": {
     "serve": "node scripts/serve.js",
-    "build": "node scripts/build-site.js",
+    "build": "node scripts/build-site.js && node scripts/patch-0.6.3-fixes.js",
     "test": "node scripts/run-tests.js && node scripts/test-protocol.js && node scripts/test-signaling.js && node scripts/test-multiplayer.js",
     "verify:deploy": "node scripts/verify-deploy.js",
     "audit:leaderboard": "node scripts/audit-leaderboard.js",

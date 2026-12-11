@@ -253,6 +253,23 @@
     if (!data || typeof data !== "object") return;
     if (data.messageType !== MSG_UPDATE_RESULT) return;
     var states = data.carStates;
+    // 0.6.3 sends transferable carStateBuffers: a 4-byte car id followed by
+    // the same CarState layout the network codec uses. Decode them here so
+    // the room layer sees the same objects on both game versions.
+    if (!states && data.carStateBuffers) {
+      states = [];
+      for (var b = 0; b < data.carStateBuffers.length; b++) {
+        try {
+          var bytes = new Uint8Array(data.carStateBuffers[b]);
+          var id = bytes[0] | (bytes[1] << 8) | (bytes[2] << 16) | (bytes[3] << 24);
+          var decoded = window.PolyTrackProtocol.decodeCarState(bytes, 4);
+          decoded.state.id = id;
+          states.push(decoded.state);
+        } catch (err) {
+          /* skip a buffer the codec cannot read */
+        }
+      }
+    }
     if (!states || !states.length) return;
 
     var mine = null;
@@ -768,6 +785,14 @@
     return null;
   }
 
+  function findTileByText(container, text) {
+    var tiles = container.querySelectorAll("button.button-image");
+    for (var i = 0; i < tiles.length; i++) {
+      if ((tiles[i].textContent || "").trim() === text) return tiles[i];
+    }
+    return null;
+  }
+
   var menuTileNode = null;
 
   function injectMenuTile() {
@@ -777,7 +802,11 @@
     if (isAttached(menuTileNode)) return;
     menuTileNode = null;
 
-    var container = document.querySelector(".menu > .main-buttons-container");
+    // 0.6.3 uses .menu-ui > .main-buttons-container. The old 0.5.2 layout is
+    // kept as a fallback so the same module still runs on the older bundle.
+    var container =
+      document.querySelector(".menu-ui > .main-buttons-container") ||
+      document.querySelector(".menu > .main-buttons-container");
     if (!container) return;
     var existing = container.querySelector("[data-mp-tile]");
     if (existing) {
@@ -785,38 +814,29 @@
       return;
     }
 
-    var playTile = findTileByIcon(container, "play.svg");
-    var tile = el("button", "button button-image");
-    tile.type = "button";
+    // 0.6.3 already has a Multiplayer tile. Clone it (which drops the game's
+    // click listener) and open the custom invite-code rooms instead of the
+    // official matchmaking screen.
+    var nativeTile = findTileByText(container, "Multiplayer");
+    var tile;
+    if (nativeTile) {
+      tile = nativeTile.cloneNode(true);
+      nativeTile.parentNode.replaceChild(tile, nativeTile);
+    } else {
+      var playTile = findTileByText(container, "Play");
+      tile = el("button", "button button-image");
+      tile.type = "button";
+      tile.style.setProperty("--image-url", "url('images/globe.svg')");
+      tile.innerHTML = '<div class="cover"></div>';
+      tile.appendChild(document.createTextNode("Multiplayer"));
+      if (playTile) container.insertBefore(tile, playTile);
+      else container.appendChild(tile);
+    }
     tile.setAttribute("data-mp-tile", "1");
-    tile.innerHTML = '<img src="images/globe.svg" alt="">';
-    tile.appendChild(el("p", null, "Multiplayer"));
     tile.addEventListener("click", function () {
       openJoin();
     });
-    if (playTile) container.insertBefore(tile, playTile);
-    else container.appendChild(tile);
     menuTileNode = tile;
-
-    // The reference layout labels the car-customisation entry "Garage".
-    if (config.renameGarageTile !== false) {
-      var customize = findTileByIcon(container, "customize.svg");
-      if (customize) {
-        var label = customize.querySelector("p");
-        if (label) label.textContent = "Garage";
-      }
-    }
-
-    // Profiles are managed inside the Garage now. The tile is hidden rather
-    // than removed so the native profile dialog can still be opened from the
-    // Garage's "Switch Profile" button.
-    if (config.hideProfileTile !== false) {
-      var profileTile = findTileByIcon(container, "helmet.svg");
-      if (profileTile) {
-        profileTile.setAttribute("data-mp-profile-tile", "1");
-        profileTile.style.display = "none";
-      }
-    }
   }
 
   // --- garage additions -----------------------------------------------------
@@ -830,14 +850,14 @@
   var profileSwitch = { garageHidden: false };
 
   function hideGarage() {
-    var garage = document.querySelector(".customization");
+    var garage = document.querySelector(".customization-ui, .customization");
     if (!garage) return;
     garage.style.display = "none";
     profileSwitch.garageHidden = true;
   }
 
   function restoreGarage() {
-    var garage = document.querySelector(".customization");
+    var garage = document.querySelector(".customization-ui, .customization");
     if (garage && garage.style.display === "none") garage.style.display = "";
     profileSwitch.garageHidden = false;
   }
@@ -970,7 +990,7 @@
   function injectGarage() {
     var garage = isAttached(garageCache.node)
       ? garageCache.node
-      : document.querySelector(".customization");
+      : document.querySelector(".customization-ui, .customization");
     if (!garage) {
       garageCache.node = null;
       garageCache.top = null;
@@ -987,7 +1007,15 @@
 
     var top = isAttached(garageCache.top) ? garageCache.top : garage.querySelector(".top");
     garageCache.top = top;
-    if (top && !garage.querySelector("[data-mp-switch-profile]")) {
+    // 0.6.3 already has a native Switch Profile button in the garage toolbar.
+    var nativeSwitch = false;
+    if (top) {
+      var topButtons = top.querySelectorAll("button");
+      for (var b = 0; b < topButtons.length; b++) {
+        if (/Switch Profile/.test(topButtons[b].textContent || "")) nativeSwitch = true;
+      }
+    }
+    if (top && !nativeSwitch && !garage.querySelector("[data-mp-switch-profile]")) {
       var button = el("button", "button mp-garage-switch");
       button.type = "button";
       button.setAttribute("data-mp-switch-profile", "1");
