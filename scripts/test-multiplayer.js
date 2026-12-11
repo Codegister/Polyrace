@@ -732,10 +732,6 @@ addTest("Garage header shows the profile and switches it", () => {
     "switch button icon"
   );
 
-  const nameNode = garage.querySelector("[data-mp-profile-name]");
-  ensure(nameNode !== null, "profile name label missing");
-  ensure(nameNode.textContent === "Speedy", `name label: ${nameNode.textContent}`);
-
   switchButton.listeners.click[0]();
   ensure(profileOpened === 1, "Switch Profile should ask the game to open its profile menu");
 

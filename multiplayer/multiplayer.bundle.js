@@ -964,7 +964,7 @@
     if (profileSwitch.garageHidden) restoreGarage();
   }
 
-  var garageCache = { node: null, top: null, nameNode: null, barHeight: 0 };
+  var garageCache = { node: null, top: null };
 
   /** Adds the profile header (name + Switch Profile) to the game's garage. */
   function injectGarage() {
@@ -974,15 +974,11 @@
     if (!garage) {
       garageCache.node = null;
       garageCache.top = null;
-      garageCache.nameNode = null;
-      garageCache.barHeight = 0;
       return;
     }
     if (garage !== garageCache.node) {
       garageCache.node = garage;
       garageCache.top = null;
-      garageCache.nameNode = null;
-      garageCache.barHeight = 0;
     }
 
     var top = isAttached(garageCache.top) ? garageCache.top : garage.querySelector(".top");
@@ -996,34 +992,6 @@
       button.addEventListener("click", openProfilePicker);
       top.appendChild(button);
     }
-
-    var nameNode = isAttached(garageCache.nameNode)
-      ? garageCache.nameNode
-      : garage.querySelector("[data-mp-profile-name]");
-    if (!nameNode) {
-      nameNode = el("div", "mp-profile-name");
-      nameNode.setAttribute("data-mp-profile-name", "1");
-      garage.appendChild(nameNode);
-    }
-    garageCache.nameNode = nameNode;
-
-    // Sit directly under the tool bar. Measured rather than hard-coded so the
-    // tab lines up at any UI scale; the stylesheet's 68px stays as a fallback
-    // for when the bar is not laid out yet. Measuring reads layout, so it is
-    // done once per garage (and again after a resize) instead of every pass.
-    if (top && !garageCache.barHeight && garage.style.display !== "none") {
-      if (typeof top.getBoundingClientRect === "function") {
-        var barHeight = top.getBoundingClientRect().height;
-        if (barHeight > 0) garageCache.barHeight = Math.round(barHeight);
-      }
-    }
-    if (garageCache.barHeight > 0) {
-      var topPx = garageCache.barHeight + "px";
-      if (nameNode.style.top !== topPx) nameNode.style.top = topPx;
-    }
-
-    var nickname = currentNickname();
-    if (nameNode.textContent !== nickname) nameNode.textContent = nickname;
 
     syncProfileScreen();
   }
@@ -1957,7 +1925,6 @@
     window.addEventListener("resize", function () {
       // The garage toolbar's height is cached; a resize invalidates it.
       garageCache.top = null;
-      garageCache.barHeight = 0;
     });
     window.setInterval(function () {
       renderRaceChip();

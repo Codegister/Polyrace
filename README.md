@@ -35,10 +35,10 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   than 60% of the device's own ratio. It climbs back after a long run of clean
   frames — an occasional borderline second costs one window of that credit
   instead of resetting the run, because on a 60 Hz screen a single 55 ms frame
-  pushes an otherwise clean second just over the fast threshold — and it shows
-  a small `Resolution NN%`
-  badge in the corner while the picture is softened, so a blurrier image never
-  looks like a bug. No setting is changed and nothing is reloaded.
+  pushes an otherwise clean second just over the fast threshold. The picture is
+  softened only as much as the device needs, and no setting is changed and
+  nothing is reloaded. The governor no longer shows an on-screen badge while
+  it works.
 * **Forward-only track streaming.** The game builds one `InstancedMesh` per
   part type/colour containing every copy of that part in the whole track, with
   `frustumCulled = false`. On a long track that submits the entire map every
@@ -61,7 +61,7 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | Path | Purpose |
 | --- | --- |
 | `scripts/serve.js` | Zero‑dependency static dev server (no directory listings, like production). |
-| `perf.js` | Adaptive render-resolution governor (pixel ratio only, with an on-screen badge). |
+| `perf.js` | Adaptive render-resolution governor (pixel ratio only, no on-screen badge). |
 | `track-stream.js` | Streams track geometry ahead of the car, loading each part once. |
 | `perf-ab.js` | Opt-in (`?perfab=1`) real-device A/B harness: frame time, dropped frames, WebGL counts. |
 | `replay-diag.js` | Opt-in (`?replaydiag=1`) ghost replay diagnostic: keyframes kept, retained bytes, states applied per frame. |

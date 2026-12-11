@@ -252,31 +252,11 @@
 
 /* --- Garage additions ----------------------------------------------------
  * The game's own .customization screen already provides Exit/Save/Default/
- * Random and the four colour panels; these two pieces add the profile header
- * shown in the reference layout.
+ * Random and the four colour panels; this adds the Switch Profile button.
  */
 .customization > .top > .mp-garage-switch {
   float: right;
   margin-right: 8px;
-}
-
-.mp-profile-name {
-  position: absolute;
-  left: 0;
-  top: 68px;
-  z-index: 1;
-  margin: 0;
-  padding: 5px 30px 7px calc(12px + var(--safe-area-left, 0px));
-  background-color: var(--surface-secondary-color, #212b58);
-  color: var(--text-color, #fff);
-  font-size: 30px;
-  font-style: italic;
-  max-width: 40%;
-  overflow: hidden;
-  white-space: nowrap;
-  text-overflow: ellipsis;
-  clip-path: polygon(0 0, 100% 0, calc(100% - 14px) 100%, 0 100%);
-  pointer-events: none;
 }
 
 /* The profile dialog is created inside #ui while the garage sits on top of

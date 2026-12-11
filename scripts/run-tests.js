@@ -810,24 +810,17 @@ addTest("Adaptive render scale ladder and thresholds are sane", () => {
   );
 });
 
-addTest("Adaptive render scale shows an indicator while it reduces resolution", () => {
+addTest("Adaptive render scale no longer shows an on-screen indicator", () => {
   const src = fs.readFileSync(path.join(repoRoot, "perf.js"), "utf8");
-  ensure(src.includes('var INDICATOR_ID = "perf-indicator"'), "indicator id is missing");
-  ensure(
-    src.includes('"Resolution " + percent + "%"'),
-    "indicator text is missing"
-  );
-  ensure(src.includes("pointer-events:none"), "the indicator must never take input");
-  ensure(
-    src.includes("index === 0 || !enabled || passthrough"),
-    "the indicator must be hidden at the native ratio"
-  );
-  ensure(src.includes("updateIndicator();"), "the indicator must follow ratio changes");
+  ensure(!src.includes('var INDICATOR_ID'), "the indicator id must be gone");
+  ensure(!src.includes('"Resolution " + percent'), "the indicator text must be gone");
+  ensure(!src.includes("updateIndicator()"), "indicator updates must be gone");
   const sandbox = {};
   vm.runInNewContext(src, sandbox);
   ensure(
-    sandbox.__POLYTRACK_PERF__.INDICATOR_ID === "perf-indicator",
-    "the indicator id must be exported for tests"
+    !sandbox.__POLYTRACK_PERF__ ||
+      sandbox.__POLYTRACK_PERF__.INDICATOR_ID === undefined,
+    "the indicator id must not be exported"
   );
 });
 
