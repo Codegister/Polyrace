@@ -18,9 +18,19 @@ import {
   parseQuarantine,
 } from "./leaderboard-policy.mjs";
 import quarantineRows from "./leaderboard-quarantine.mjs";
-import { isV6Path, handleV6Request } from "../api-v6.mjs";
+import { isV6Path, handleV6Request } from "./api-v6.mjs";
 
 const API_ORIGIN = "https://polytrack-backend.htmlunblockedgames.workers.dev";
+
+/* The relay is called cross-origin by the static builds, so every response,
+ * including errors and preflights, must carry CORS headers. The relay only
+ * reaches the public official API and keeps no credentials. */
+const CORS_HEADERS = {
+  "access-control-allow-origin": "*",
+  "access-control-allow-methods": "GET, HEAD, POST, OPTIONS",
+  "access-control-allow-headers": "content-type",
+  "access-control-max-age": "86400",
+};
 const QUARANTINED = parseQuarantine(quarantineRows);
 
 export default {
@@ -45,8 +55,11 @@ function textResponse(status, body, extraHeaders) {
 }
 
 async function proxyApi(request, url) {
+  if (request.method === "OPTIONS") {
+    return new Response(null, { status: 204, headers: CORS_HEADERS });
+  }
   if (request.method !== "GET" && request.method !== "HEAD" && request.method !== "POST") {
-    return textResponse(405, "Method Not Allowed");
+    return textResponse(405, "Method Not Allowed", CORS_HEADERS);
   }
 
   const apiPath = url.pathname.slice("/api".length);
@@ -57,19 +70,21 @@ async function proxyApi(request, url) {
       search: url.search,
       method: request.method,
       bodyText,
-      apiOrigin: API_ORIGIN,
       fetchImpl: fetch,
     });
     if (result.json !== undefined) {
       return new Response(JSON.stringify(result.json), {
         status: result.status,
         headers: {
+          ...CORS_HEADERS,
           "content-type": "application/json; charset=utf-8",
           "cache-control": "no-store",
         },
       });
     }
     return textResponse(result.status, result.text || "", {
+      ...CORS_HEADERS,
+      "content-type": result.contentType || "text/plain; charset=utf-8",
       "cache-control": "no-store",
     });
   }
@@ -122,6 +137,7 @@ async function proxyApi(request, url) {
   out.delete("content-encoding");
   out.delete("content-length");
   out.set("cache-control", "no-store");
+  for (const [name, value] of Object.entries(CORS_HEADERS)) out.set(name, value);
   for (const [name, value] of Object.entries(policyHeaders)) out.set(name, value);
 
   if (isLeaderboard && isRead && QUARANTINED.size > 0) {

@@ -16,12 +16,14 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 * **Analytics tag retained.** `index.html` keeps the original owner’s Google Analytics
   snippet (`G-TE23LLQE9F`); it is their property and removing it was never requested.
 * **Leaderboard backend.** Runs are submitted through a same-origin `/api/` proxy: the
-  bundle calls `/api/...`, `worker/index.js` forwards it to the upstream backend, and
-  `scripts/serve.js` mirrors that proxy in local development. The client never references
-  the third-party host, so the page's own origin is the only one the browser contacts.
-  A purely static host (GitHub Pages, plain Netlify) has no Worker to run that proxy, so
-  `api-base.js` calls the upstream backend directly on those hosts — no build-time
-  patch and no serverless function required. See `API.md` for the wire format.
+  bundle calls `/api/v6/...`, `worker/api-v6.mjs` forwards it to the official server at
+  `vps.kodub.com` with the origin it expects, and `scripts/serve.js` mirrors that proxy in
+  local development. Every leaderboard read is forced to `onlyVerified=true` and any row
+  whose `verifiedState` is not `1` is dropped, so the board only lists runs the official
+  server replayed to the finish. Uploads pass through so the official verifier judges
+  them. A purely static host (GitHub Pages, plain Netlify) has no Worker, so `api-base.js`
+  uses the small CORS relay in `relay/` (deploy it with `relay.manifest.json`) for those
+  hosts. See `API.md` for the wire format.
 * **Readable page metadata.** `index.html` carries a title, description, rating and
   Open Graph tags, plus a short boot screen with real text. That gives content
   classifiers something to read: the game itself renders entirely into a canvas, so
@@ -68,6 +70,8 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | `scripts/build-site.js` | Assembles the clean deployable site in `dist/`. |
 | `multiplayer/` | Live multiplayer: invite-code rooms, presence, state streaming (see `MULTIPLAYER.md`). |
 | `worker/index.js` | Worker fetch handler that serves `dist/` via the `ASSETS` binding. |
+| `worker/api-v6.mjs` | Official 0.6.3 API client; forces verified-only leaderboard reads. |
+| `relay/index.js` | Standalone CORS relay with the same v6 rule, for static hosts. |
 | `sites.manifest.json` | Deploy manifest (Worker + `dist/` assets). |
 
 ### Commands
