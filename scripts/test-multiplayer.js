@@ -283,6 +283,9 @@ addTest("Only the host can change room settings", () => {
 
 function createDom() {
   function matches(node, selector) {
+    if (selector.indexOf(",") !== -1) {
+      return selector.split(",").some((part) => matches(node, part.trim()));
+    }
     const attr = selector.match(/^\[([\w-]+)\]$/);
     if (attr) return Object.prototype.hasOwnProperty.call(node.attrs, attr[1]);
     const cls = selector.match(/^([a-z]*)\.?([\w-]+)?$/);
@@ -319,6 +322,15 @@ function createDom() {
   }
 
   function querySelectorAll(root, selector) {
+    if (selector.indexOf(",") !== -1) {
+      const seen = [];
+      for (const part of selector.split(",")) {
+        for (const node of querySelectorAll(root, part.trim())) {
+          if (seen.indexOf(node) === -1) seen.push(node);
+        }
+      }
+      return seen;
+    }
     if (selector.indexOf(" > ") !== -1) {
       const parts = selector.split(" > ");
       const parentSel = parts[0];
@@ -351,7 +363,17 @@ function createDom() {
       children: [],
       parentNode: null,
       attrs: {},
-      style: {},
+      style: {
+        setProperty(name, value) {
+          this[name] = String(value);
+        },
+        removeProperty(name) {
+          delete this[name];
+        },
+        getPropertyValue(name) {
+          return this[name] || "";
+        },
+      },
       dataset: {},
       listeners: {},
       disabled: false,
@@ -515,7 +537,8 @@ function createGameMenu(dom) {
   menu.appendChild(container);
 
   const icons = ["customize", "editor", "settings", "helmet", "play"];
-  const labels = ["Customize", "Editor", "Settings", "Profile", "Play"];
+  // The 0.6.3 menu labels the customise tile "Garage".
+  const labels = ["Garage", "Editor", "Settings", "Profile", "Play"];
   icons.forEach((icon, index) => {
     const tile = dom.createElement("button");
     tile.className = "button button-image";
@@ -610,9 +633,10 @@ function bootMultiplayerUi(options) {
 }
 
 function findTile(container, label) {
+  // 0.6.3 puts the label in a text node, 0.5.2 in a <p>; compare the text.
   return container
     .querySelectorAll("button.button-image")
-    .find((tile) => tile.querySelector("p").textContent === label);
+    .find((tile) => tile.textContent.trim() === label);
 }
 
 addTest("Join and Host dialogs render the expected controls", () => {
@@ -900,8 +924,8 @@ addTest("Host track picker drives the game's own track screen", async () => {
 
   // File-name mapping comes from the generated track list.
   ensure(
-    windowStub.PolyTrackNet.matchTrackFile("Japan") === "japan.track",
-    `mapping failed: ${windowStub.PolyTrackNet.matchTrackFile("Japan")}`
+    windowStub.PolyTrackNet.matchTrackFile("Anubis") === "anubis.track",
+    `mapping failed: ${windowStub.PolyTrackNet.matchTrackFile("Anubis")}`
   );
   ensure(
     windowStub.PolyTrackNet.matchTrackFile("My Custom Map") === "My Custom Map",
@@ -928,12 +952,12 @@ addTest("Host track picker drives the game's own track screen", async () => {
   ensure(ui.querySelector(".mp-overlay") === null, "our dialog should close first");
 
   // The game then builds its screen; simulate that and let the observer bind.
-  const game = buildGameTrackScreen(windowStub, ["Japan", "Snow Park"]);
+  const game = buildGameTrackScreen(windowStub, ["Anubis", "Snow Park"]);
   ui.appendChild(game.screen);
   windowStub.__observer([]);
 
   let gameStarted = 0;
-  const japanButton = game.cards.Japan.querySelector("button");
+  const japanButton = game.cards.Anubis.querySelector("button");
   japanButton.addEventListener("click", () => {
     gameStarted += 1;
   });
@@ -953,7 +977,7 @@ addTest("Host track picker drives the game's own track screen", async () => {
     "selecting a track should return to the host dialog"
   );
   ensure(
-    hostWindow.querySelector(".mp-track-name").textContent === "Japan",
+    hostWindow.querySelector(".mp-track-name").textContent === "Anubis",
     `track name: ${hostWindow.querySelector(".mp-track-name").textContent}`
   );
   ensure(
@@ -973,7 +997,7 @@ addTest("Backing out of the game's track screen reopens Host", () => {
     .listeners.click[0]();
   ui.querySelector(".mp-track-tile").listeners.click[0]();
 
-  const game = buildGameTrackScreen(windowStub, ["Japan"]);
+  const game = buildGameTrackScreen(windowStub, ["Anubis"]);
   ui.appendChild(game.screen);
   windowStub.__observer([]);
 
@@ -996,7 +1020,7 @@ addTest("Only the host can start a race, and only with a track", () => {
   const room = core.createRoom({
     selfId: "p1",
     name: "Host",
-    settings: { track: "japan.track" },
+    settings: { track: "anubis.track" },
   });
   room.join("ABCDE");
   ensure(room.snapshot().isHost === true, "p1 is alone, so it hosts");
@@ -1021,20 +1045,20 @@ addTest("Only the host can start a race, and only with a track", () => {
 
   // The host's start message carries the track and moves everyone to racing.
   ensure(
-    guest.handleMessage("p1", { t: "start", track: "japan.track" }) === true,
+    guest.handleMessage("p1", { t: "start", track: "anubis.track" }) === true,
     "the host start should be applied"
   );
   ensure(guest.snapshot().phase === "racing", "guest enters the racing phase");
-  ensure(guest.snapshot().raceTrack === "japan.track", "guest learns the track");
+  ensure(guest.snapshot().raceTrack === "anubis.track", "guest learns the track");
 
   const message = room.beginRace();
   ensure(message !== null, "the host should be able to start");
   ensure(
-    message.t === "start" && message.track === "japan.track",
+    message.t === "start" && message.track === "anubis.track",
     `start payload: ${JSON.stringify(message)}`
   );
   ensure(room.snapshot().phase === "racing", "host enters the racing phase");
-  ensure(room.snapshot().raceTrack === "japan.track", "host snapshot carries the track");
+  ensure(room.snapshot().raceTrack === "anubis.track", "host snapshot carries the track");
 
   // Without a track there is nothing for peers to open, so start is refused.
   const noTrack = core.createRoom({ selfId: "p1", name: "Host" });
@@ -1070,11 +1094,11 @@ addTest("Lobby gives the host a Start Race control that opens the chosen track",
     .listeners.click[0]();
   ui.querySelector(".mp-track-tile").listeners.click[0]();
 
-  let game = buildGameTrackScreen(windowStub, ["Japan"]);
+  let game = buildGameTrackScreen(windowStub, ["Anubis"]);
   ui.appendChild(game.screen);
   net.watchGameTrackScreen();
   game.screen.listeners.click[0]({
-    target: game.cards.Japan.querySelector("button"),
+    target: game.cards.Anubis.querySelector("button"),
     preventDefault() {},
     stopPropagation() {},
   });
@@ -1112,10 +1136,10 @@ addTest("Lobby gives the host a Start Race control that opens the chosen track",
   // The stub does not remove the screen the way the game does, and
   // document.querySelector() would otherwise find the stale one.
   game.screen.remove();
-  game = buildGameTrackScreen(windowStub, ["Japan", "Snow Park"]);
+  game = buildGameTrackScreen(windowStub, ["Anubis", "Snow Park"]);
   ui.appendChild(game.screen);
   let started = 0;
-  game.cards.Japan
+  game.cards.Anubis
     .querySelector("button")
     .addEventListener("click", () => {
       started += 1;

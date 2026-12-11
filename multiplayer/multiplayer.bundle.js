@@ -827,8 +827,10 @@
       tile = el("button", "button button-image");
       tile.type = "button";
       tile.style.setProperty("--image-url", "url('images/globe.svg')");
-      tile.innerHTML = '<div class="cover"></div>';
-      tile.appendChild(document.createTextNode("Multiplayer"));
+      tile.innerHTML = '<div class="cover"></div><img src="images/globe.svg">';
+      var label = document.createElement("p");
+      label.textContent = "Multiplayer";
+      tile.appendChild(label);
       if (playTile) container.insertBefore(tile, playTile);
       else container.appendChild(tile);
     }
@@ -837,6 +839,17 @@
       openJoin();
     });
     menuTileNode = tile;
+
+    // Profiles live in the Garage now, so hide the menu's own Profile tile but
+    // mark it: the Garage's Switch Profile button still clicks it to open the
+    // game's profile screen.
+    if (config.hideProfileTile !== false) {
+      var profileTile = findTileByIcon(container, "helmet.svg");
+      if (profileTile) {
+        profileTile.setAttribute("data-mp-profile-tile", "1");
+        profileTile.style.display = "none";
+      }
+    }
   }
 
   // --- garage additions -----------------------------------------------------
