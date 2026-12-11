@@ -248,295 +248,316 @@ function doorHandles(b, x, z, y) {
   b.box("Metal", x - 0.012, x + 0.012, y, y + 0.018, z - 0.075, z + 0.075);
 }
 
+/* Wheel arch helpers.
+ *
+ * The wheels are 0.66 tall and the body is 0.72 tall, so a wheel arch cannot
+ * sit under a normal beltline. The lower body narrows to 0.60 at each wheel,
+ * a dark well sits behind the tire and the top of the section flares out over
+ * the tire. The tire then looks embedded in the body instead of glued to a
+ * flat slab.
+ */
+const WHEEL_Y = -0.013;
+const WHEEL_FRONT = 1.3478;
+const WHEEL_REAR = -1.52686;
+
+function wheelWell(b, side, z, r, x) {
+  const px = side * (x || 0.605);
+  const segs = 10;
+  const u = [0.5, 0.5];
+  const c = [px, WHEEL_Y, z];
+  for (let i = 0; i < segs; i++) {
+    const a0 = Math.PI * (i / segs);
+    const a1 = Math.PI * ((i + 1) / segs);
+    const p0 = [px, WHEEL_Y + r * Math.sin(a0), z + r * Math.cos(a0)];
+    const p1 = [px, WHEEL_Y + r * Math.sin(a1), z + r * Math.cos(a1)];
+    if (side < 0) b.tri("AirIntake", c, p0, p1, u, u, u);
+    else b.tri("AirIntake", c, p1, p0, u, u, u);
+  }
+}
+
+/** Lower body section: ground to beltline, slightly narrower at the top. */
+function lower(z, w, y1, o) {
+  return section(z, w, -0.33, y1, Object.assign({ top: 0.96, bot: 0.94, ch: 0.02 }, o || {}));
+}
+
+/** Wheel-arch section: narrow at the tire, flared at the beltline. */
+function waist(z, y1, w, topW) {
+  const width = w || 0.60;
+  return section(z, width, -0.33, y1, {
+    top: (topW || 0.72) / width,
+    bot: 0.94,
+    ch: 0.02,
+  });
+}
+
+/** Greenhouse section: beltline to roof, slightly narrower at the roof. */
+function cabin(z, w, y1) {
+  return section(z, w, 0.32, y1, { top: 0.94, bot: 1.0, ch: 0.03 });
+}
+
+function addWells(b, x) {
+  for (const s of [-1, 1]) {
+    wheelWell(b, s, WHEEL_FRONT, 0.335, x);
+    wheelWell(b, s, WHEEL_REAR, 0.335, x);
+  }
+}
+
 /* ------------------------------------------------------------------ van */
 
 function buildVan(b) {
-  const w = 0.675;
+  const belt = 0.33;
+  const roof = 0.52;
   const secs = [
-    section(-1.9, 0.6, -0.28, 0.33, { top: 0.93, bot: 0.9, ch: 0.025 }),
-    section(-1.82, 0.67, -0.31, 0.352, { top: 0.95, bot: 0.92, ch: 0.025 }),
-    section(-1.6, 0.685, -0.32, 0.36, { top: 0.96, bot: 0.94, ch: 0.02 }),
-    section(-0.4, 0.69, -0.32, 0.362, { top: 0.96, bot: 0.94, ch: 0.02 }),
-    section(0.55, 0.69, -0.32, 0.362, { top: 0.95, bot: 0.94, ch: 0.02 }),
-    section(1.2, 0.68, -0.31, 0.365, { top: 0.96, bot: 0.94, ch: 0.02 }),
-    section(1.36, 0.665, -0.3, 0.345, { top: 0.9, bot: 0.94, ch: 0.025 }),
-    section(1.52, 0.64, -0.29, 0.24, { top: 0.84, bot: 0.94, ch: 0.03 }),
-    section(1.64, 0.59, -0.27, 0.14, { top: 0.8, bot: 0.94, ch: 0.025 }),
+    section(-1.92, 0.62, -0.30, 0.30, { top: 0.94, bot: 0.92, ch: 0.025 }),
+    waist(-1.86, belt, 0.60, 0.80),
+    waist(-1.20, belt, 0.60, 0.80),
+    lower(-1.14, 0.69, belt),
+    lower(0.00, 0.69, belt),
+    lower(1.02, 0.69, belt),
+    waist(1.56, belt, 0.60, 0.72),
+    section(1.62, 0.66, -0.32, 0.28, { top: 0.94, bot: 0.94, ch: 0.02 }),
+    section(1.64, 0.58, -0.30, 0.20, { top: 1.15, bot: 0.94, ch: 0.02 }),
   ];
-  loft(b, secs, roofUV);
+  loft(b, secs, topUV);
+  addWells(b, 0.605);
 
-  // Windscreen: wide, steep and upright, in front of the flat cargo box.
-  b.slope(
-    "AirIntake",
-    -0.585,
-    0.585,
-    1.3,
-    0.372,
-    1.6,
-    0.17,
-    [0.5, 0.5],
-    [0.5, 0.5],
-    [0.5, 0.5],
-    [0.5, 0.5]
-  );
-  // A short bonnet lip behind the nose, framed by the screen.
-  b.box("Main", -0.58, 0.58, 0.13, 0.16, 1.6, 1.645);
-  // Front door glass and a small rear cargo window per side.
+  // Tall cargo box with a steep windscreen and a near-vertical tailgate.
+  loft(b, [cabin(-1.70, 0.66, roof), cabin(1.05, 0.66, roof)], roofUV);
+  b.slope("AirIntake", -0.60, 0.60, 1.25, belt, 1.05, roof, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  b.slope("AirIntake", -0.60, 0.60, -1.70, roof, -1.86, belt, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+
+  // Front door glass and a rear cargo window per side.
   for (const s of [-1, 1]) {
-    const x = s * 0.697;
-    b.side("AirIntake", x, 0.155, 0.34, 0.28, 1.28);
-    b.side("AirIntake", x, 0.17, 0.29, -1.55, -0.95);
-    // Door seams.
-    b.side("Metal", s * 0.691, -0.05, 0.335, 0.26, 0.272);
-    b.side("Metal", s * 0.691, -0.05, 0.335, -0.58, -0.568);
-    doorHandles(b, s * 0.689, 0.24, 0.1);
-    // Sliding-door handle at the rear edge.
-    b.box("Metal", s * 0.689 - 0.012, s * 0.689 + 0.012, 0.1, 0.118, -0.7, -0.58);
+    const x = s * 0.665;
+    b.side("AirIntake", x, 0.36, 0.49, 0.30, 1.00);
+    b.side("AirIntake", x, 0.36, 0.49, -1.60, -0.90);
+    // Door seams and handles.
+    b.side("Metal", s * 0.695, -0.05, 0.33, 0.28, 0.292);
+    b.side("Metal", s * 0.695, -0.05, 0.33, -0.58, -0.568);
+    doorHandles(b, s * 0.695, 0.24, 0.20);
+    b.box("Metal", s * 0.695 - 0.012, s * 0.695 + 0.012, 0.20, 0.218, -0.70, -0.58);
   }
 
   // Bumpers and rocker panels.
   b.box("Metal", -0.69, 0.69, -0.27, -0.13, 1.58, 1.645);
   b.box("Metal", -0.69, 0.69, -0.27, -0.13, -1.925, -1.84);
-  for (const s of [-1, 1]) b.box("Metal", s * 0.665, s * 0.7, -0.32, -0.24, -1.55, 1.25);
+  for (const s of [-1, 1]) b.box("Metal", s * 0.665, s * 0.70, -0.33, -0.24, -1.55, 1.25);
 
   // Grille, rectangular headlights and indicators.
-  b.face("AirIntake", 1.652, -0.42, 0.42, -0.1, 0.07);
+  b.face("AirIntake", 1.646, -0.30, 0.30, -0.05, 0.10);
   for (const s of [-1, 1]) {
-    b.face("Headlight", 1.65, s * 0.28, s * 0.5, 0.0, 0.09);
-    b.face("Indicator", 1.65, s * 0.52, s * 0.585, 0.02, 0.09);
+    b.face("Headlight", 1.645, s * 0.32, s * 0.48, 0.02, 0.12);
+    b.face("Indicator", 1.645, s * 0.50, s * 0.56, 0.03, 0.11);
   }
   // Vertical rear lights.
   for (const s of [-1, 1]) {
-    b.face("BrakeLight", -1.906, s * 0.42, s * 0.55, 0.1, 0.3);
-    b.face("Indicator", -1.906, s * 0.42, s * 0.55, 0.02, 0.08);
+    b.face("BrakeLight", -1.925, s * 0.40, s * 0.52, 0.10, 0.28);
+    b.face("Indicator", -1.915, s * 0.40, s * 0.52, 0.03, 0.09);
   }
 
   // Roof rails, mirrored.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.5 - 0.022, s * 0.5 + 0.022, 0.36, 0.378, -1.7, 0.45);
-    b.box("Metal", s * 0.5 - 0.022, s * 0.5 + 0.022, 0.345, 0.36, 0.45, 0.62);
+    b.box("Metal", s * 0.50 - 0.022, s * 0.50 + 0.022, roof, roof + 0.02, -1.60, 0.90);
   }
 
   // Side mirrors on short stalks.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.675, s * 0.701, 0.23, 0.25, 0.86, 0.94);
-    b.box("Main", s * 0.675, s * 0.701, 0.23, 0.31, 0.84, 0.95);
+    b.box("Metal", s * 0.66, s * 0.70, 0.36, 0.38, 0.90, 0.98);
+    b.box("Main", s * 0.66, s * 0.70, 0.36, 0.42, 0.88, 1.00);
   }
 
   // Low roof vent, a small van detail.
-  b.box("Metal", -0.18, 0.18, 0.362, 0.371, -0.55, -0.25);
+  b.box("Metal", -0.18, 0.18, roof, roof + 0.01, -0.55, -0.25);
 }
 
 /* --------------------------------------------------------------- pickup */
 
 function buildPickup(b) {
-  // Lower body: bed walls and sills, all below the cab beltline.
-  const lower = [
-    section(-1.9, 0.64, -0.28, 0.04, { top: 0.9, bot: 0.9, ch: 0.025 }),
-    section(-1.8, 0.69, -0.31, 0.07, { top: 0.95, bot: 0.94, ch: 0.025 }),
-    section(-0.15, 0.69, -0.32, 0.08, { top: 0.95, bot: 0.94, ch: 0.025 }),
-    section(0.15, 0.69, -0.32, 0.09, { top: 0.95, bot: 0.94, ch: 0.025 }),
-    section(1.0, 0.68, -0.32, 0.1, { top: 0.93, bot: 0.94, ch: 0.03 }),
-    section(1.3, 0.66, -0.3, 0.11, { top: 0.88, bot: 0.94, ch: 0.04 }),
-    section(1.55, 0.63, -0.28, 0.12, { top: 0.84, bot: 0.94, ch: 0.04 }),
-    section(1.63, 0.58, -0.26, 0.11, { top: 0.8, bot: 0.94, ch: 0.03 }),
+  const belt = 0.33;
+  const bed = 0.24;
+  const roof = 0.50;
+  const secs = [
+    section(-1.92, 0.62, -0.30, 0.22, { top: 0.94, bot: 0.92, ch: 0.025 }),
+    waist(-1.86, bed, 0.60, 0.80),
+    waist(-1.20, bed, 0.60, 0.80),
+    lower(-1.14, 0.69, bed),
+    lower(-0.20, 0.69, bed),
+    lower(-0.15, 0.69, belt),
+    lower(1.02, 0.69, belt),
+    waist(1.56, belt, 0.60, 0.72),
+    section(1.62, 0.66, -0.32, 0.28, { top: 0.94, bot: 0.94, ch: 0.02 }),
+    section(1.64, 0.58, -0.30, 0.20, { top: 1.15, bot: 0.94, ch: 0.02 }),
   ];
-  loft(b, lower);
+  loft(b, secs, topUV);
+  addWells(b, 0.605);
 
-  // Cab: short, upright, with a flat roof and a sloped windscreen.
-  const cab = [
-    section(-0.12, 0.61, 0.06, 0.35, { top: 0.9, bot: 0.9, ch: 0.03, mat: "Main" }),
-    section(0.5, 0.64, 0.06, 0.365, { top: 0.92, bot: 0.9, ch: 0.03 }),
-    section(0.9, 0.63, 0.07, 0.345, { top: 0.9, bot: 0.9, ch: 0.035 }),
-    section(1.16, 0.615, 0.08, 0.22, { top: 0.86, bot: 0.9, ch: 0.04 }),
-  ];
-  loft(b, cab);
-
-  // Windscreen and cab glass.
-  b.slope("AirIntake", -0.585, 0.585, 0.86, 0.34, 1.17, 0.2, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  // Short upright cab with a flat roof.
+  loft(b, [cabin(-0.15, 0.66, roof), cabin(1.10, 0.66, roof)], roofUV);
+  b.slope("AirIntake", -0.60, 0.60, 1.30, belt, 1.10, roof, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  b.face("AirIntake", -0.15, -0.50, 0.50, 0.36, 0.48);
   for (const s of [-1, 1]) {
-    const x = s * 0.648;
-    b.side("AirIntake", x, 0.145, 0.33, 0.18, 0.86);
-    b.side("AirIntake", x, 0.16, 0.31, -0.11, -0.02);
-    b.side("Metal", s * 0.647, 0.06, 0.34, 0.11, 0.12);
+    b.side("AirIntake", s * 0.645, 0.36, 0.48, 0.20, 1.00);
+    b.side("Metal", s * 0.645, 0.32, 0.50, 0.14, 0.18);
   }
-  // Rear cab window.
-  b.face("AirIntake", -0.126, -0.5, 0.5, 0.16, 0.31);
 
   // Open bed: dark floor with rails around it.
-  b.box("AirIntake", -0.57, 0.57, 0.065, 0.075, -1.82, -0.18);
+  b.box("AirIntake", -0.60, 0.60, bed, bed + 0.01, -1.84, -0.21);
   for (const s of [-1, 1]) {
-    b.box("AirIntake", s * 0.56, s * 0.67, 0.07, 0.11, -1.82, -0.18);
-    b.box("Main", s * 0.655, s * 0.7, 0.08, 0.13, -1.82, -0.18);
-    b.box("Metal", s * 0.66, s * 0.7, 0.13, 0.15, -1.8, -0.2);
+    b.box("Main", s * 0.60, s * 0.66, bed, belt, -1.85, -0.20);
+    b.box("Metal", s * 0.66, s * 0.69, belt - 0.02, belt, -1.85, -0.20);
   }
-  b.face("Main", -1.9, -0.64, 0.64, 0.04, 0.13, rearUV(0, 0.08));
-  b.box("AirIntake", -0.56, 0.56, 0.04, 0.06, -1.9, -1.82);
-  for (const s of [-1, 1]) b.box("Metal", s * 0.5 - 0.02, s * 0.5 + 0.02, 0.13, 0.15, -1.82, -1.8);
+  b.face("Main", -1.90, -0.62, 0.62, bed, belt);
+  b.face("AirIntake", -0.15, -0.60, 0.60, bed, belt);
 
   // Sport bar behind the cab.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.53 - 0.025, s * 0.53 + 0.025, 0.08, 0.34, -0.2, -0.15);
+    b.box("Metal", s * 0.53 - 0.025, s * 0.53 + 0.025, belt, 0.48, -0.20, -0.15);
   }
-  b.box("Metal", -0.55, 0.55, 0.32, 0.35, -0.2, -0.14);
+  b.box("Metal", -0.55, 0.55, 0.46, 0.49, -0.20, -0.14);
 
   // Cab roof lamp bar.
-  b.box("Metal", -0.48, 0.48, 0.35, 0.368, 0.5, 0.6);
+  b.box("Metal", -0.48, 0.48, roof, roof + 0.02, 0.50, 0.60);
   for (const x of [-0.34, -0.11, 0.12, 0.35]) {
-    b.box("Indicator", x - 0.055, x + 0.055, 0.368, 0.38, 0.54, 0.59);
+    b.box("Indicator", x - 0.055, x + 0.055, roof + 0.02, roof + 0.03, 0.54, 0.59);
   }
 
-  // Bumpers, grille, round headlights and amber indicators.
+  // Bumpers, grille, headlights and amber indicators.
   b.box("Metal", -0.69, 0.69, -0.27, -0.14, 1.57, 1.645);
   b.box("Metal", -0.67, 0.67, -0.28, -0.15, -1.925, -1.87);
-  b.face("AirIntake", 1.652, -0.34, 0.34, -0.06, 0.09);
+  b.face("AirIntake", 1.646, -0.30, 0.30, -0.06, 0.10);
   for (const s of [-1, 1]) {
-    b.face("Headlight", 1.65, s * 0.36, s * 0.5, 0.0, 0.1);
-    b.face("Indicator", 1.65, s * 0.52, s * 0.58, 0.01, 0.085);
-    b.face("BrakeLight", -1.906, s * 0.52, s * 0.63, 0.06, 0.19);
+    b.face("Headlight", 1.645, s * 0.34, s * 0.48, 0.02, 0.12);
+    b.face("Indicator", 1.645, s * 0.50, s * 0.56, 0.03, 0.11);
+    b.face("BrakeLight", -1.925, s * 0.50, s * 0.62, 0.08, 0.22);
   }
   // Side steps.
-  for (const s of [-1, 1]) b.box("Metal", s * 0.68, s * 0.701, -0.28, -0.24, -0.05, 1.15);
+  for (const s of [-1, 1]) b.box("Metal", s * 0.68, s * 0.70, -0.28, -0.24, -0.05, 1.15);
 }
 
 /* ------------------------------------------------------------ hatchback */
 
 function buildHatchback(b) {
-  const lower = [
-    section(-1.88, 0.61, -0.28, 0.12, { top: 0.88, bot: 0.92, ch: 0.04 }),
-    section(-1.7, 0.67, -0.31, 0.14, { top: 0.92, bot: 0.94, ch: 0.04 }),
-    section(-1.1, 0.685, -0.32, 0.145, { top: 0.94, bot: 0.94, ch: 0.035 }),
-    section(0.2, 0.69, -0.32, 0.15, { top: 0.94, bot: 0.94, ch: 0.035 }),
-    section(0.9, 0.675, -0.31, 0.14, { top: 0.9, bot: 0.94, ch: 0.04 }),
-    section(1.3, 0.65, -0.3, 0.12, { top: 0.86, bot: 0.94, ch: 0.045 }),
-    section(1.58, 0.6, -0.27, 0.09, { top: 0.8, bot: 0.94, ch: 0.035 }),
+  const belt = 0.33;
+  const roof = 0.48;
+  const secs = [
+    section(-1.90, 0.62, -0.30, 0.26, { top: 0.94, bot: 0.92, ch: 0.025 }),
+    waist(-1.84, 0.30, 0.60, 0.80),
+    waist(-1.20, belt, 0.60, 0.80),
+    lower(-1.14, 0.69, belt),
+    lower(0.00, 0.69, belt),
+    lower(1.02, 0.69, belt),
+    waist(1.56, belt, 0.60, 0.72),
+    section(1.62, 0.66, -0.32, 0.28, { top: 0.94, bot: 0.94, ch: 0.02 }),
+    section(1.64, 0.58, -0.30, 0.20, { top: 1.15, bot: 0.94, ch: 0.02 }),
   ];
-  loft(b, lower);
+  loft(b, secs, topUV);
+  addWells(b, 0.605);
 
-  // Greenhouse: tall, rounded, with a nearly vertical hatch at the back.
-  const glass = [
-    section(-1.42, 0.52, 0.1, 0.29, { top: 0.82, bot: 0.9, ch: 0.04 }),
-    section(-1.22, 0.585, 0.1, 0.355, { top: 0.84, bot: 0.9, ch: 0.035 }),
-    section(-1.0, 0.615, 0.11, 0.37, { top: 0.86, bot: 0.9, ch: 0.03 }),
-    section(-0.35, 0.625, 0.11, 0.37, { top: 0.85, bot: 0.9, ch: 0.03 }),
-    section(0.45, 0.62, 0.11, 0.37, { top: 0.85, bot: 0.9, ch: 0.03 }),
-    section(0.9, 0.605, 0.12, 0.34, { top: 0.84, bot: 0.9, ch: 0.035 }),
-    section(1.14, 0.59, 0.12, 0.2, { top: 0.8, bot: 0.9, ch: 0.04 }),
-  ];
-  loft(b, glass);
+  // Tall greenhouse with a nearly vertical hatch at the back.
+  loft(b, [cabin(-1.50, 0.64, roof), cabin(1.10, 0.64, roof)], roofUV);
+  b.slope("AirIntake", -0.58, 0.58, 1.30, belt, 1.10, roof, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  b.slope("AirIntake", -0.56, 0.56, -1.50, roof, -1.72, 0.26, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
 
-  // Hatch glass on the sloped rear, windscreen at the front.
-  b.slope("AirIntake", -0.5, 0.5, -1.43, 0.3, -1.68, 0.16, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
-  b.slope("AirIntake", -0.57, 0.57, 0.86, 0.345, 1.15, 0.2, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
-
-  // Side windows with a B pillar, a C pillar and a rear quarter light.
+  // Side windows with a B pillar and a rear quarter light.
   for (const s of [-1, 1]) {
-    const x = s * 0.635;
-    b.side("AirIntake", x, 0.17, 0.33, 0.2, 0.86);
-    b.side("AirIntake", x, 0.17, 0.33, -0.32, 0.12);
-    b.side("AirIntake", x, 0.17, 0.33, -1.18, -0.42);
-    b.side("Metal", s * 0.634, 0.12, 0.36, 0.12, 0.14);
-    b.side("Metal", s * 0.634, 0.12, 0.36, -0.44, -0.4);
-
-    b.side("Metal", s * 0.682, -0.05, 0.16, 0.2, 0.215);
-    b.side("Metal", s * 0.682, -0.05, 0.16, -0.33, -0.315);
-    doorHandles(b, s * 0.685, 0.0, 0.06);
-    doorHandles(b, s * 0.685, -0.75, 0.06);
+    const x = s * 0.645;
+    b.side("AirIntake", x, 0.36, 0.45, 0.20, 1.00);
+    b.side("AirIntake", x, 0.36, 0.45, -1.40, -0.40);
+    b.side("Metal", s * 0.644, 0.32, 0.48, 0.10, 0.14);
+    b.side("Metal", s * 0.695, -0.05, 0.33, 0.20, 0.215);
+    b.side("Metal", s * 0.695, -0.05, 0.33, -0.33, -0.315);
+    doorHandles(b, s * 0.695, 0.0, 0.20);
+    doorHandles(b, s * 0.695, -0.75, 0.20);
   }
 
   // Roof spoiler over the hatch.
-  b.box("Main", -0.56, 0.56, 0.33, 0.375, -1.47, -1.36);
-  b.box("Metal", -0.56, 0.56, 0.32, 0.335, -1.5, -1.47);
+  b.box("Main", -0.56, 0.56, roof, roof + 0.04, -1.50, -1.38);
+  b.box("Metal", -0.56, 0.56, roof - 0.01, roof, -1.53, -1.50);
   // Tailgate panel below the hatch glass.
-  b.face("Main", -1.69, -0.56, 0.56, 0.06, 0.17, rearUV(0, 0.12));
+  b.face("Main", -1.72, -0.56, 0.56, 0.06, 0.26);
 
   // Bumpers, grille, lights.
   b.box("Metal", -0.69, 0.69, -0.27, -0.13, 1.58, 1.645);
   b.box("Metal", -0.68, 0.68, -0.28, -0.14, -1.92, -1.86);
-  b.face("AirIntake", 1.652, -0.32, 0.32, -0.07, 0.06);
+  b.face("AirIntake", 1.646, -0.28, 0.28, -0.07, 0.08);
   for (const s of [-1, 1]) {
-    b.face("Headlight", 1.65, s * 0.32, s * 0.5, 0.005, 0.08);
-    b.face("Indicator", 1.65, s * 0.52, s * 0.58, 0.0, 0.055);
-    b.face("BrakeLight", -1.912, s * 0.48, s * 0.6, 0.08, 0.18);
+    b.face("Headlight", 1.645, s * 0.30, s * 0.48, 0.01, 0.10);
+    b.face("Indicator", 1.645, s * 0.50, s * 0.56, 0.0, 0.07);
+    b.face("BrakeLight", -1.925, s * 0.46, s * 0.58, 0.10, 0.22);
   }
   // Side mirrors.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.63 - 0.02, s * 0.665, 0.235, 0.255, 0.8, 0.88);
-    b.box("Main", s * 0.63 - 0.01, s * 0.69, 0.235, 0.305, 0.78, 0.89);
+    b.box("Metal", s * 0.63, s * 0.665, 0.36, 0.38, 0.80, 0.88);
+    b.box("Main", s * 0.63, s * 0.69, 0.36, 0.42, 0.78, 0.90);
   }
 }
 
 /* -------------------------------------------------------------- supercar */
 
 function buildSupercar(b) {
-  const lower = [
-    section(-1.9, 0.62, -0.28, 0.16, { top: 0.9, bot: 0.9, ch: 0.03 }),
-    section(-1.75, 0.69, -0.31, 0.18, { top: 0.94, bot: 0.92, ch: 0.025 }),
-    section(-1.25, 0.7, -0.32, 0.19, { top: 0.94, bot: 0.92, ch: 0.025 }),
-    section(-0.5, 0.68, -0.32, 0.17, { top: 0.92, bot: 0.92, ch: 0.03 }),
-    section(0.3, 0.66, -0.32, 0.15, { top: 0.9, bot: 0.92, ch: 0.03 }),
-    section(0.95, 0.64, -0.31, 0.13, { top: 0.86, bot: 0.92, ch: 0.035 }),
-    section(1.35, 0.61, -0.3, 0.09, { top: 0.82, bot: 0.92, ch: 0.035 }),
-    section(1.6, 0.58, -0.28, 0.045, { top: 0.78, bot: 0.92, ch: 0.025 }),
+  const belt = 0.33;
+  const roof = 0.42;
+  const secs = [
+    section(-1.92, 0.64, -0.30, 0.26, { top: 0.94, bot: 0.92, ch: 0.025 }),
+    waist(-1.84, 0.30, 0.62, 0.80),
+    waist(-1.20, belt, 0.62, 0.80),
+    lower(-1.14, 0.70, belt),
+    lower(0.00, 0.70, belt),
+    lower(1.02, 0.70, belt),
+    waist(1.56, belt, 0.62, 0.72),
+    section(1.62, 0.66, -0.32, 0.26, { top: 0.94, bot: 0.94, ch: 0.02 }),
+    section(1.64, 0.58, -0.30, 0.16, { top: 1.15, bot: 0.94, ch: 0.02 }),
   ];
-  loft(b, lower);
+  loft(b, secs, topUV);
+  addWells(b, 0.625);
 
   // Low cabin, set back, with a long nose and a fastback engine deck.
-  const cabin = [
-    section(-0.95, 0.52, 0.15, 0.235, { top: 0.78, bot: 0.85, ch: 0.03 }),
-    section(-0.6, 0.56, 0.15, 0.285, { top: 0.8, bot: 0.85, ch: 0.03 }),
-    section(-0.1, 0.57, 0.15, 0.3, { top: 0.8, bot: 0.85, ch: 0.03 }),
-    section(0.45, 0.55, 0.15, 0.29, { top: 0.78, bot: 0.85, ch: 0.03 }),
-    section(0.8, 0.52, 0.15, 0.19, { top: 0.74, bot: 0.85, ch: 0.03 }),
-  ];
-  loft(b, cabin);
-
-  // Big, raked windscreen.
-  b.slope("AirIntake", -0.5, 0.5, 0.45, 0.285, 0.84, 0.17, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
-  // Side glass, quite shallow.
+  loft(b, [cabin(-0.95, 0.58, roof), cabin(0.85, 0.58, roof)], roofUV);
+  b.slope("AirIntake", -0.52, 0.52, 1.05, belt, 0.85, roof, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
+  b.slope("AirIntake", -0.52, 0.52, -0.95, roof, -1.15, belt, [0.5, 0.5], [0.5, 0.5], [0.5, 0.5], [0.5, 0.5]);
   for (const s of [-1, 1]) {
-    b.side("AirIntake", s * 0.575, 0.19, 0.275, -0.5, 0.4);
-    b.side("Metal", s * 0.574, 0.15, 0.285, 0.4, 0.42);
+    b.side("AirIntake", s * 0.585, 0.35, 0.40, 0.75, -0.85);
+    b.side("Metal", s * 0.584, 0.32, 0.42, 0.75, 0.78);
   }
   // Side air intakes, cut into the rear haunch.
   for (const s of [-1, 1]) {
     const x = s * 0.695;
-    b.side("AirIntake", x, 0.02, 0.16, -0.95, -0.42);
-    b.side("Metal", x + s * 0.002, 0.02, 0.16, -1.0, -0.95);
-    b.side("Metal", x + s * 0.002, 0.02, 0.16, -0.42, -0.39);
+    b.side("AirIntake", x, 0.05, 0.20, -0.95, -0.42);
+    b.side("Metal", x + s * 0.002, 0.05, 0.20, -1.0, -0.95);
+    b.side("Metal", x + s * 0.002, 0.05, 0.20, -0.42, -0.39);
   }
 
   // Rear wing, inside the standard car's height.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.47 - 0.02, s * 0.47 + 0.02, 0.18, 0.355, -1.7, -1.64);
+    b.box("Metal", s * 0.47 - 0.02, s * 0.47 + 0.02, 0.30, 0.38, -1.70, -1.64);
   }
-  b.box("Metal", -0.66, 0.66, 0.33, 0.36, -1.86, -1.5);
-  b.box("Main", -0.66, 0.66, 0.36, 0.378, -1.86, -1.5);
-  b.box("Metal", -0.67, 0.67, 0.315, 0.332, -1.88, -1.48);
+  b.box("Metal", -0.66, 0.66, 0.38, 0.40, -1.86, -1.50);
+  b.box("Main", -0.66, 0.66, 0.40, 0.42, -1.86, -1.50);
+  b.box("Metal", -0.67, 0.67, 0.36, 0.38, -1.88, -1.48);
 
   // Front splitter, rear diffuser.
-  b.box("Metal", -0.7, 0.7, -0.3, -0.24, 1.55, 1.655);
-  b.box("Metal", -0.7, 0.7, -0.3, -0.25, -1.93, -1.82);
+  b.box("Metal", -0.70, 0.70, -0.30, -0.24, 1.55, 1.655);
+  b.box("Metal", -0.70, 0.70, -0.30, -0.25, -1.93, -1.82);
   for (const x of [-0.4, -0.14, 0.14, 0.4]) {
-    b.box("Metal", x - 0.015, x + 0.015, -0.31, -0.2, -1.9, -1.8);
+    b.box("Metal", x - 0.015, x + 0.015, -0.31, -0.20, -1.90, -1.80);
   }
 
   // Sharp nose, grille and slim lights.
-  b.face("AirIntake", 1.652, -0.34, 0.34, -0.04, 0.035);
+  b.face("AirIntake", 1.646, -0.30, 0.30, -0.04, 0.06);
   for (const s of [-1, 1]) {
-    b.face("Headlight", 1.65, s * 0.3, s * 0.5, 0.02, 0.06);
-    b.face("Indicator", 1.65, s * 0.52, s * 0.57, 0.01, 0.045);
-    b.face("BrakeLight", -1.912, s * 0.36, s * 0.58, 0.1, 0.145);
-    b.face("AirIntake", -1.912, s * 0.36, s * 0.58, 0.0, 0.07);
+    b.face("Headlight", 1.645, s * 0.30, s * 0.48, 0.02, 0.08);
+    b.face("Indicator", 1.645, s * 0.50, s * 0.55, 0.01, 0.06);
+    b.face("BrakeLight", -1.925, s * 0.36, s * 0.56, 0.12, 0.20);
+    b.face("AirIntake", -1.925, s * 0.36, s * 0.56, 0.02, 0.09);
   }
   // Small mirrors.
   for (const s of [-1, 1]) {
-    b.box("Metal", s * 0.57 - 0.018, s * 0.6, 0.22, 0.24, 0.55, 0.63);
-    b.box("Main", s * 0.57 - 0.01, s * 0.63, 0.22, 0.27, 0.53, 0.64);
+    b.box("Metal", s * 0.57 - 0.018, s * 0.60, 0.34, 0.36, 0.55, 0.63);
+    b.box("Main", s * 0.57 - 0.01, s * 0.63, 0.34, 0.39, 0.53, 0.64);
   }
   // Engine cover slats.
   for (let i = 0; i < 4; i++) {
-    b.box("AirIntake", -0.4, 0.4, 0.19, 0.2, -1.32 + i * 0.16, -1.27 + i * 0.16);
+    b.box("AirIntake", -0.40, 0.40, belt, belt + 0.01, -1.30 + i * 0.16, -1.25 + i * 0.16);
   }
 }
 
