@@ -24,10 +24,15 @@ const workerPath = path.join(repoRoot, "dist", "simulation_worker.bundle.js");
 
 function replaceOnce(source, from, to, label) {
   const count = source.split(from).length - 1;
-  if (count !== 1) {
-    throw new Error(`${label}: expected 1 match, found ${count}`);
+  if (count === 1) {
+    return source.replace(from, to);
   }
-  return source.replace(from, to);
+  // A bundle that already carries the fix needs nothing done to it. This keeps
+  // the script repeatable when the repo bundle was shipped patched.
+  if (count === 0 && from !== to && source.split(to).length - 1 === 1) {
+    return source;
+  }
+  throw new Error(`${label}: expected 1 match, found ${count}`);
 }
 
 const TRACK_FROM =

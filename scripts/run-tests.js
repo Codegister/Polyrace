@@ -219,8 +219,8 @@ addTest("The in-game loading bar credits the author", () => {
 
 addTest("Each car owns and disposes its pattern texture", () => {
   ensure(
-    bundle.includes(
-      'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+    /const (\w+)=document\.createElement\("canvas"\);\1\.width=2048,\1\.height=2048;/.test(
+      bundle
     ),
     "createTexture must build a texture for the car that asks for it"
   );
