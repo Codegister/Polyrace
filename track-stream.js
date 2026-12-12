@@ -60,6 +60,7 @@
  *   PolyTrackTrack.stats()      mode, drawn, writes, uploaded, entered, left
  *   PolyTrackTrack.setEnabled(false)      restore the whole track
  *   ?trackstream=off / ?trackstream=debug in the URL
+ *   ?trackradius=N in the URL sets the near sphere radius without a console
  */
 (function (global) {
   "use strict";
@@ -147,6 +148,13 @@
       var search = (global.location && global.location.search) || "";
       if (/(?:^\?|&)trackstream=off(?:&|$)/.test(search)) CONFIG.enabled = false;
       if (/(?:^\?|&)trackstream=debug(?:&|$)/.test(search)) CONFIG.debug = true;
+      // Radius from the URL, for tuning on a device with no console.
+      // Anything that is not a positive number keeps the default.
+      var radius = /(?:^\?|&)trackradius=([^&]*)/.exec(search);
+      if (radius) {
+        var value = Number(decodeURIComponent(radius[1]));
+        if (isNumber(value) && value > 0) CONFIG.radius = value;
+      }
     } catch (err) {
       /* no location (worker/tests) */
     }

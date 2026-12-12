@@ -157,6 +157,28 @@ addTest("Static-host API fallback is wired into the page and bundle", () => {
   );
 });
 
+addTest("The Pages workflow reapplies the bundle patches before deploy", () => {
+  const yml = fs.readFileSync(
+    path.join(repoRoot, ".github", "workflows", "pages.yml"),
+    "utf8"
+  );
+  // A bundle copied without the patch script can ship without a lag fix, as the
+  // ghost reset guard once did. `npm run build` runs build-site.js and then
+  // patch-0.6.3-fixes.js, which stops on a patch that does not match.
+  ensure(
+    /^\s*run: npm run build\s*$/m.test(yml),
+    "the Pages workflow must run the patch script through `npm run build`"
+  );
+  ensure(
+    !/^\s*run: node scripts\/build-site\.js\s*$/m.test(yml),
+    "the Pages workflow must not copy the site without the patch script"
+  );
+  ensure(
+    yml.indexOf("npm run build") < yml.indexOf("upload-pages-artifact"),
+    "the patched build must finish before the artifact is uploaded"
+  );
+});
+
 addTest("Proxies forward the sanitised leaderboard query with its question mark", () => {
   const worker = fs.readFileSync(path.join(repoRoot, "worker", "index.js"), "utf8");
   ensure(
@@ -217,21 +239,116 @@ addTest("The in-game loading bar credits the author", () => {
   );
 });
 
-addTest("Each car owns and disposes its pattern texture", () => {
+addTest("The car pattern texture is reused on reset but the pool stays bounded", () => {
   ensure(
-    bundle.includes(
-      'const n=document.createElement("canvas");n.width=2048,n.height=2048;'
+    /const (\w+)=document\.createElement\("canvas"\);\1\.width=2048,\1\.height=2048;/.test(
+      bundle
     ),
     "createTexture must build a texture for the car that asks for it"
   );
   ensure(
+    bundle.includes("window.PolyTrackCarTexturePool") &&
+      bundle.includes("maxFree:1"),
+    "the pattern texture pool must be capped so the garage previews cannot fill it"
+  );
+  ensure(
+    bundle.includes("tex.dispose=function(){carTexRelease") &&
+      bundle.includes("oldest.realDispose.call(oldest.texture)"),
+    "unused textures must be freed when the pool drops them"
+  );
+  ensure(
     !bundle.includes("PolyTrackStripeTextures") &&
       !bundle.includes("stripeTextureCache"),
-    "pattern textures must not be kept in a shared cache; the garage previews every pattern and the cache holds 16 x 2048x2048 canvases, which crashes iOS Safari"
+    "the old unbounded shared cache must not come back"
   );
   ensure(
     bundle.includes('(0,l.gn)(this,Se,"f").dispose()'),
-    "a car must dispose its pattern texture so the next preview can reuse the memory"
+    "a car must dispose its pattern texture so the pool can free it"
+  );
+
+  // Run the shipped createTexture with fake canvas, texture and renderer
+  // objects. Twelve simulated resets must reuse one texture, and a sequence of
+  // different patterns must free the ones no car holds.
+  const start = bundle.indexOf("Oe=function(e,t,n,ln){");
+  const end = bundle.indexOf(",Ve=function(e){", start);
+  ensure(start !== -1 && end !== -1, "the car pattern texture builder is missing");
+  const source = bundle.slice(start + 3, end);
+  let built = 0;
+  let disposed = 0;
+  class FakeTexture {
+    constructor(canvas) {
+      built += 1;
+      this.canvas = canvas;
+      this.flipY = true;
+      this.anisotropy = 0;
+      this.needsUpdate = false;
+    }
+    dispose() {
+      disposed += 1;
+    }
+  }
+  const context = {
+    clearRect() {},
+    drawImage() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    measureText() {
+      return { width: 10 };
+    },
+    fillText() {},
+  };
+  const patterns = [];
+  for (let i = 0; i < 16; i++) patterns.push({});
+  const sandbox = {
+    window: {},
+    console,
+    document: {
+      createElement(tag) {
+        ensure(tag === "canvas", `unexpected element: ${tag}`);
+        return {
+          width: 0,
+          height: 0,
+          getContext() {
+            return context;
+          },
+        };
+      },
+    },
+    B: { patterns },
+    c: { gPd: FakeTexture },
+  };
+  vm.runInNewContext("var Oe=" + source + ";globalThis.__Oe=Oe;", sandbox);
+  const Oe = sandbox.__Oe;
+  const renderer = { getMaxAnisotropy() { return 1; } };
+  const style = { pattern: 0, liveryType: 2, liveryNumber: 0, liveryPlacement: 0 };
+  const first = Oe(renderer, 0, style, "AAA");
+  ensure(built === 1, "the first car must build one texture");
+  first.dispose();
+  for (let i = 0; i < 12; i++) {
+    const reused = Oe(renderer, 0, style, "AAA");
+    ensure(reused === first, "a reset with the same car style must reuse the texture");
+    ensure(built === 1, "a reset must not build another 2048 texture");
+    reused.dispose();
+  }
+  for (let i = 0; i < 16; i++) {
+    const texture = Oe(
+      renderer,
+      i,
+      { pattern: i, liveryType: 0, liveryNumber: 0, liveryPlacement: 0 },
+      ""
+    );
+    texture.dispose();
+  }
+  ensure(
+    disposed >= 15,
+    "the pool must free textures that no car holds instead of keeping all 16 garage previews"
+  );
+  ensure(
+    disposed < built,
+    "the pool must keep one unused texture so a reset can reuse it"
   );
 });
 
@@ -1385,6 +1502,30 @@ function streamUploadedSlots(mesh) {
   }
   return total;
 }
+
+addTest("Track streaming radius can be set from the URL", () => {
+  const load = (search) => {
+    const src = fs.readFileSync(path.join(repoRoot, "track-stream.js"), "utf8");
+    const sandbox = { location: { search } };
+    sandbox.window = sandbox;
+    sandbox.requestAnimationFrame = function () {};
+    vm.runInNewContext(src, sandbox);
+    ensure(sandbox.PolyTrackTrack, `no API for search "${search}"`);
+    return sandbox.PolyTrackTrack;
+  };
+  ensure(load("").config.radius === 40, "the default radius must stay 40");
+  ensure(load("?trackradius=90").config.radius === 90, "a URL radius must be applied");
+  ensure(
+    load("?trackradius=55.5&trackstream=debug").config.radius === 55.5,
+    "a decimal radius must be applied next to another flag"
+  );
+  ensure(
+    load("?trackradius=abc").config.radius === 40,
+    "a non-numeric radius must keep the default"
+  );
+  ensure(load("?trackradius=0").config.radius === 40, "a zero radius must keep the default");
+  ensure(load("?trackradius=-5").config.radius === 40, "a negative radius must keep the default");
+});
 
 addTest("Track streaming loads only the track ahead of the car", () => {
   const f = streamFixture();

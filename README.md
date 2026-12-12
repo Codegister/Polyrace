@@ -55,9 +55,17 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   `Track` build and get the same window.
   Small tracks (under 3000 instances or shorter than 250 units) are left
   untouched, and views that show the whole map (menu preview, track selection,
-  editor zoomed out) always draw every part. A respawn or restart replaces the
+  editor zoomed out) always draw every part.   A respawn or restart replaces the
   loaded set and is spread over a few frames at a smaller per-frame budget
   instead of landing in one frame on top of the game's own reset work.
+* **Car paint reuse across resets.** A start reset disposes the player car and
+  builds a new one. Each new car used to rasterise a fresh 2048×2048 paint
+  canvas (16 MiB) and upload it as a texture (about 21 MiB with mipmaps), so a
+  run of resets filled the iPad's canvas memory until Safari reloaded the tab.
+  The paint is now kept for the car style that is racing and reused when the
+  car is rebuilt. The pool keeps at most one unused texture and frees every
+  other one, so the garage's 16 pattern previews cannot fill it the way the old
+  unbounded cache did.
 
 ### Layout
 
@@ -164,6 +172,17 @@ PolyTrackTrack.setEnabled(false);        // show the whole track again
 `?trackstream=off` disables the layer from the URL. The two bundle hooks are the
 only modifications to `main.bundle.js`; keep them when refreshing the bundle from
 an upstream build.
+
+On a device with no console (an iPad), set the near sphere radius from the URL:
+
+| URL | Effect |
+| --- | --- |
+| `/?trackradius=40` | The default radius |
+| `/?trackradius=60` | A wider sphere: less pop-in, more geometry |
+| `/?trackradius=25` | A smaller sphere: more pop-in, less work |
+
+A value that is not a positive number keeps the default of 40. Combine it with
+`&trackstream=debug` to log what the layer loads.
 
 ---
 
