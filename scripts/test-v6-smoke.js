@@ -121,6 +121,11 @@ function distFile(relativePath) {
     must(query.get("onlyVerified") === "true", "onlyVerified must be forced on");
     must(query.get("version") === "0.6.3", "the official version is missing");
     must(query.get("trackId") === "abc", "trackId was not kept");
+    const totw = new URLSearchParams(v6.officialQuery("/v6/trackOfTheWeek", ""));
+    must(
+      totw.get("version") === "0.6.3",
+      "a Track of the Week read must name the official version"
+    );
   });
 
   await check("only verified rows reach the game", () => {

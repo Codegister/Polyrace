@@ -61,8 +61,13 @@ function isLeaderboardRead(path) {
  * An upload keeps its own query: the verified filter is a read rule only. */
 export function officialQuery(path, search, method) {
   const params = new URLSearchParams(search || "");
-  if (method !== "POST" && isLeaderboardRead(path)) {
+  if (method !== "POST") {
+    /* The official server answers a request without the version with an old
+     * default track, so every read must name the version, not only the
+     * leaderboard. */
     params.set("version", V6_VERSION);
+  }
+  if (method !== "POST" && isLeaderboardRead(path)) {
     params.set("onlyVerified", "true");
   }
   const query = params.toString();
