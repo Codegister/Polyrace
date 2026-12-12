@@ -66,6 +66,12 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   car is rebuilt. The pool keeps at most one unused texture and frees every
   other one, so the garage's 16 pattern previews cannot fill it the way the old
   unbounded cache did.
+* **Compressed track cache.** When a car is created, the game sends the whole
+  track to the physics worker as a deflate-compressed string. The old code built
+  that string again for every car, so each start reset compressed the track
+  twice at level 9. The string is now kept on the track object and reused by the
+  next car. Adding a part, changing the environment or changing the sun
+  direction drops it, so the editor and saved tracks always send current data.
 
 ### Layout
 

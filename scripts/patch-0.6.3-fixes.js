@@ -8,7 +8,8 @@
  *   - ghost play that waits for a slow worker instead of ending the ghost;
  *   - keyframe sampling in the ghost worker;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them;
- *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture.
+ *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture;
+ *   - a cached compressed track string, so a reset stops deflating the track.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
  * instead of shipping a half-patched bundle.
@@ -81,6 +82,33 @@ const TEXTURE_END_FROM =
 const TEXTURE_END_TO =
   'else console.error("Failed to get 2d-context for car texture");const carTexEntry={texture:tex,refs:1,freeAt:0,realDispose:tex.dispose};tex.dispose=function(){carTexRelease(e,carTexEntry)};return carTexPool.set(carTexCacheKey,carTexEntry),tex},Ve=function(e){';
 
+// A new car sends the whole track to the physics worker as a deflate-compressed
+// string. Building that string cost a pass over every part plus two deflate
+// runs (level 9), and a start reset builds a car, so every reset repeated it.
+// Keep the string on the track object and drop it whenever the track changes:
+// adding a part, setting the environment or setting the sun direction already
+// clears the cached track id at the same three points.
+const TRACK_SAVE_FROM =
+  'toSaveString(){const e=(0,d.gn)(this,i,"m",h).call(this),t=new u.Ay.Deflate({level:9,windowBits:9,memLevel:9});t.push(e,!0);const n=g.l(t.result),a=new u.Ay.Deflate({level:9,windowBits:15,memLevel:9});return a.push(n,!0),g.l(a.result)}toExportString(e){';
+
+const TRACK_SAVE_TO =
+  'toSaveString(){if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString;const e=(0,d.gn)(this,i,"m",h).call(this),t=new u.Ay.Deflate({level:9,windowBits:9,memLevel:9});t.push(e,!0);const n=g.l(t.result),a=new u.Ay.Deflate({level:9,windowBits:15,memLevel:9});a.push(n,!0);return this.__polyTrackSaveString=g.l(a.result)}toExportString(e){';
+
+const TRACK_ENV_FROM =
+  'set environment(e){(0,d.GG)(this,a,null,"f"),(0,d.GG)(this,r,e,"f")}';
+const TRACK_ENV_TO =
+  'set environment(e){(0,d.GG)(this,a,null,"f"),this.__polyTrackSaveString=null,(0,d.GG)(this,r,e,"f")}';
+
+const TRACK_SUN_FROM =
+  'set sunDirection(e){(0,d.GG)(this,a,null,"f"),(0,d.GG)(this,s,e.clone(),"f")}';
+const TRACK_SUN_TO =
+  'set sunDirection(e){(0,d.GG)(this,a,null,"f"),this.__polyTrackSaveString=null,(0,d.GG)(this,s,e.clone(),"f")}';
+
+const TRACK_PART_FROM =
+  'addPart(e,t,n,i,r,s,c,h,u){(0,d.GG)(this,a,null,"f");const f={';
+const TRACK_PART_TO =
+  'addPart(e,t,n,i,r,s,c,h,u){(0,d.GG)(this,a,null,"f");this.__polyTrackSaveString=null;const f={';
+
 // A start reset rewinds the ghost cars instead of disposing and rebuilding
 // them, which allocated two cameras, a particle buffer, four skid trails and
 // six mesh and material clones per ghost on the reset frame.
@@ -136,6 +164,10 @@ function patchMain(source) {
   );
   source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
+  source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
+  source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
+  source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");
+  source = replaceOnce(source, TRACK_PART_FROM, TRACK_PART_TO, "track cache invalidation on part add");
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");

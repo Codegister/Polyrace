@@ -352,6 +352,62 @@ addTest("The car pattern texture is reused on reset but the pool stays bounded",
   );
 });
 
+addTest("The compressed track is cached until the track changes", () => {
+  ensure(
+    bundle.includes("if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString"),
+    "toSaveString must return the cached compressed track"
+  );
+  ensure(
+    bundle.includes("return this.__polyTrackSaveString=g.l(a.result)"),
+    "the finished compressed track must be cached"
+  );
+  ensure(
+    bundle.split("this.__polyTrackSaveString=null").length - 1 === 3,
+    "adding a part, changing the environment or changing the sun must drop the cached track"
+  );
+
+  // Run the shipped toSaveString with a fake track. Two calls must compress
+  // once; after an edit clears the cache, the next call must compress again.
+  const start = bundle.indexOf("toSaveString(){");
+  const end = bundle.indexOf("}toExportString(e){", start);
+  ensure(start !== -1 && end !== -1, "the track serializer is missing");
+  const source = bundle.slice(start, end + 1);
+  let runs = 0;
+  const sandbox = {
+    d: {
+      gn(self, set, kind, fn) {
+        return fn;
+      },
+    },
+    i: new WeakSet(),
+    h() {
+      runs += 1;
+      return new Uint8Array([0, 1, 2]);
+    },
+    u: {
+      Ay: {
+        Deflate: class Deflate {
+          constructor() {}
+          push() {}
+          get result() {
+            return new Uint8Array([1, 2, 3]);
+          }
+        },
+      },
+    },
+    g: { l: () => "compressed-track" },
+  };
+  vm.runInNewContext("var track={" + source + "};globalThis.__track=track;", sandbox);
+  const track = sandbox.__track;
+  const first = track.toSaveString();
+  const second = track.toSaveString();
+  ensure(first === "compressed-track" && second === first, "the cached string must be returned");
+  ensure(runs === 1, "a second car must not compress the same track again");
+  track.__polyTrackSaveString = null;
+  track.toSaveString();
+  ensure(runs === 2, "a changed track must be compressed again");
+});
+
 addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
   ensure(
     bundle.includes("e.replay.replay.sample(0)") &&
