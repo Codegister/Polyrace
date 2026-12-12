@@ -353,22 +353,32 @@ function distFile(relativePath) {
     );
   });
 
-  await check("the garage does not keep every car texture alive", () => {
+  await check("the car texture pool reuses a reset but stays bounded", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
       main.includes(
         'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;'
       ),
-      "each car must build the 2048x2048 pattern texture it asks for"
+      "each new car must still build the 2048x2048 pattern texture it asks for"
+    );
+    must(
+      main.includes("window.PolyTrackCarTexturePool") &&
+        main.includes("maxFree:1"),
+      "the pattern texture pool must be capped at one unused texture so the garage cannot fill it"
+    );
+    must(
+      main.includes("tex.dispose=function(){carTexRelease") &&
+        main.includes("oldest.realDispose.call(oldest.texture)"),
+      "the pool must free textures that no car holds"
     );
     must(
       !main.includes("PolyTrackStripeTextures") &&
         !main.includes("stripeTextureCache"),
-      "pattern textures must not be kept in a shared cache; the garage previews all 16 patterns (256 MiB) and iOS Safari kills the tab"
+      "the old unbounded cache must not come back; it killed the iOS tab"
     );
     must(
       main.includes('(0,l.gn)(this,Se,"f").dispose()'),
-      "a car must dispose its pattern texture so the garage previews free their memory"
+      "a car must dispose its pattern texture so the pool can free it"
     );
   });
 

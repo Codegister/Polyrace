@@ -7,7 +7,8 @@
  *   - keyframe replay storage and one interpolated state per rendered frame;
  *   - ghost play that waits for a slow worker instead of ending the ghost;
  *   - keyframe sampling in the ghost worker;
- *   - a start reset that rewinds the ghost cars instead of rebuilding them.
+ *   - a start reset that rewinds the ghost cars instead of rebuilding them;
+ *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
  * instead of shipping a half-patched bundle.
@@ -52,6 +53,33 @@ const WATCH_FROM =
 
 const WATCH_TO =
   'kg=function(e){for(const t of(0,R.gn)(this,sg,"f"))if(t.car.getTime().numberOfFrames!=e){const n=t.replay.sample(e);null!=n&&t.car.setCarState(n,!n.smooth)}};';
+
+// A start reset disposes the player car and builds a new one. Each new car
+// rasterised a fresh 2048x2048 paint canvas and uploaded it: 16 MiB of canvas
+// memory plus about 21 MiB of graphics memory per reset. On iPad Safari the
+// canvas memory runs out and the tab reloads. Keep the texture for the style
+// that is racing, so the rebuilt car reuses it. Only one unused texture is
+// kept, so the garage's 16 pattern previews cannot fill the pool the way the
+// old unbounded cache did; a texture is freed as soon as it is evicted and no
+// car holds it.
+const TEXTURE_START_FROM =
+  'Oe=function(e,t,n,ln){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");const cv=document.createElement("canvas");';
+
+const TEXTURE_START_TO =
+  'Oe=function(e,t,n,ln){if(null==B.patterns)throw new Error("Car patterns are not loaded yet");' +
+  'const carTexState=window.PolyTrackCarTexturePool||(window.PolyTrackCarTexturePool={clock:0,maxFree:1});' +
+  'const carTexPoolFor=function(r){const m=carTexState.renderers||(carTexState.renderers=new WeakMap);let p=m.get(r);return null==p&&(p=new Map,m.set(r,p)),p};' +
+  'const carTexKey=function(pattern,name,style){const type=style&&style.liveryType||0;return String(pattern)+"|"+type+"|"+(style&&style.liveryPlacement||0)+"|"+(1==type?String(style.liveryNumber||0):2==type?String(name||"").toUpperCase().slice(0,12):"")};' +
+  'const carTexTrim=function(r){const p=carTexPoolFor(r);let oldest=null,free=0;for(const entry of p.values())0==entry.refs&&(free++,null==oldest||entry.freeAt<oldest.freeAt)&&(oldest=entry);if(free>carTexState.maxFree&&null!=oldest){for(const[key,entry]of p)if(entry===oldest){p.delete(key);break}oldest.realDispose.call(oldest.texture)}};' +
+  'const carTexRelease=function(r,entry){entry.refs=Math.max(0,entry.refs-1),0==entry.refs&&(entry.freeAt=++carTexState.clock,carTexTrim(r))};' +
+  'const carTexPool=carTexPoolFor(e),carTexCacheKey=carTexKey(t,ln,n),carTexCached=carTexPool.get(carTexCacheKey);if(null!=carTexCached)return carTexCached.refs+=1,carTexCached.texture;' +
+  'const cv=document.createElement("canvas");';
+
+const TEXTURE_END_FROM =
+  'else console.error("Failed to get 2d-context for car texture");return tex},Ve=function(e){';
+
+const TEXTURE_END_TO =
+  'else console.error("Failed to get 2d-context for car texture");const carTexEntry={texture:tex,refs:1,freeAt:0,realDispose:tex.dispose};tex.dispose=function(){carTexRelease(e,carTexEntry)};return carTexPool.set(carTexCacheKey,carTexEntry),tex},Ve=function(e){';
 
 // A start reset rewinds the ghost cars instead of disposing and rebuilding
 // them, which allocated two cameras, a particle buffer, four skid trails and
@@ -106,6 +134,8 @@ function patchMain(source) {
     'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
     "preserve local car style during profile sync"
   );
+  source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
+  source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");
