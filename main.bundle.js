@@ -93,8 +93,8 @@ glyphs.push({t:ch,x:pos[i],y:0})}
 const area=makeArea(r.cx,r.cy,fs,rot||0,{glyphs:glyphs,along:r.split?tot+r.gap:tot,across:fs*1.2},sc,{color:r.color,edge:r.edge,patch:r.patch});
 return area};
 const isName=2==n.liveryType;
-const sideL=isName?buildName(52,240,146,710,Math.PI/2,{size:170,win:0,maxLen:300,midY:500}):glyphise(findSide(52,59,146,889,Math.PI/2,170,230)||fallback(52,59,146,889,Math.PI/2,170,230),Math.PI/2);
-const sideR=isName?buildName(513,240,607,710,-Math.PI/2,{size:170,win:0,maxLen:300,midY:500}):glyphise(findSide(513,59,607,889,-Math.PI/2,170,230)||fallback(513,59,607,889,-Math.PI/2,170,230),-Math.PI/2);
+const sideL=isName?buildName(52,240,146,710,Math.PI/2,{size:170,win:0,maxLen:300,midY:500,minSc:0.58}):glyphise(findSide(52,59,146,889,Math.PI/2,170,230)||fallback(52,59,146,889,Math.PI/2,170,230),Math.PI/2);
+const sideR=isName?buildName(513,240,607,710,-Math.PI/2,{size:170,win:0,maxLen:300,midY:500,minSc:0.58}):glyphise(findSide(513,59,607,889,-Math.PI/2,170,230)||fallback(513,59,607,889,-Math.PI/2,170,230),-Math.PI/2);
 const roof=isName?buildName(768,195,900,317,0,{size:140,win:1}):glyphise(pickSide(768,195,900,317,0,140,240),0);
 let hood;
 if(isName)hood=buildName(261,600,397,704,0,{size:150,win:1,twoLine:1});
