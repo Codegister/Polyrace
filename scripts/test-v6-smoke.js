@@ -329,7 +329,18 @@ function distFile(relativePath) {
     must(main.includes("keyframeStep"), "replay keyframe buffer is missing");
     must(main.includes("PolyTrackTrack.register"), "track stream hook is missing");
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
-    must(main.includes("ghostStateBytes"), "replay diagnostic helper is missing");
+        must(
+      main.includes("ghostStateBytes"),
+      "replay diagnostic helper is missing"
+    );
+    must(
+      main.includes("if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString"),
+      "the compressed track cache is missing"
+    );
+    must(
+      main.split("this.__polyTrackSaveString=null").length - 1 === 3,
+      "the compressed track cache must be dropped when the track changes"
+    );
     must(
       !main.includes("__PolyTrackRecording"),
       "the always-on recording hook must not ship"
