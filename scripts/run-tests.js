@@ -1386,6 +1386,30 @@ function streamUploadedSlots(mesh) {
   return total;
 }
 
+addTest("Track streaming radius can be set from the URL", () => {
+  const load = (search) => {
+    const src = fs.readFileSync(path.join(repoRoot, "track-stream.js"), "utf8");
+    const sandbox = { location: { search } };
+    sandbox.window = sandbox;
+    sandbox.requestAnimationFrame = function () {};
+    vm.runInNewContext(src, sandbox);
+    ensure(sandbox.PolyTrackTrack, `no API for search "${search}"`);
+    return sandbox.PolyTrackTrack;
+  };
+  ensure(load("").config.radius === 40, "the default radius must stay 40");
+  ensure(load("?trackradius=90").config.radius === 90, "a URL radius must be applied");
+  ensure(
+    load("?trackradius=55.5&trackstream=debug").config.radius === 55.5,
+    "a decimal radius must be applied next to another flag"
+  );
+  ensure(
+    load("?trackradius=abc").config.radius === 40,
+    "a non-numeric radius must keep the default"
+  );
+  ensure(load("?trackradius=0").config.radius === 40, "a zero radius must keep the default");
+  ensure(load("?trackradius=-5").config.radius === 40, "a negative radius must keep the default");
+});
+
 addTest("Track streaming loads only the track ahead of the car", () => {
   const f = streamFixture();
   const api = f.api;

@@ -165,6 +165,17 @@ PolyTrackTrack.setEnabled(false);        // show the whole track again
 only modifications to `main.bundle.js`; keep them when refreshing the bundle from
 an upstream build.
 
+On a device with no console (an iPad), set the near sphere radius from the URL:
+
+| URL | Effect |
+| --- | --- |
+| `/?trackradius=40` | The default radius |
+| `/?trackradius=60` | A wider sphere: less pop-in, more geometry |
+| `/?trackradius=25` | A smaller sphere: more pop-in, less work |
+
+A value that is not a positive number keeps the default of 40. Combine it with
+`&trackstream=debug` to log what the layer loads.
+
 ---
 
 ## Real-device A/B performance test
