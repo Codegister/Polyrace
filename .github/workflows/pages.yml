@@ -37,8 +37,10 @@ jobs:
       # The old 0.5.2 suite in scripts/run-tests.js is not used here because it
       # targets the old bundle. This small test covers the 0.6.3 deploy: the
       # static API base, the v6 translation and the page wiring.
+      # The bundles in this branch already carry the lag patches, so copy the
+      # static site without running the patch script a second time.
       - name: Build static site
-        run: npm run build
+        run: node scripts/build-site.js
 
       - name: 0.6.3 deploy smoke test
         run: node scripts/test-v6-smoke.js
