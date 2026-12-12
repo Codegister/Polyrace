@@ -303,6 +303,23 @@ function distFile(relativePath) {
     }
   });
 
+  await check("the page keeps the plain URL current with a service worker", () => {
+    for (const file of ["sw.js", "sw-register.js"]) {
+      must(fs.existsSync(distFile(file)), `missing dist/${file}`);
+    }
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      html.includes('src="./sw-register.js"'),
+      "index.html does not register the service worker"
+    );
+    const sw = fs.readFileSync(distFile("sw.js"), "utf8");
+    must(
+      sw.includes('cache: "no-store"'),
+      "the worker must bypass the page cache on navigation"
+    );
+    must(sw.includes("clients.claim"), "the worker must control the page after install");
+  });
+
   await check("the pending/invalid toggle is hidden", () => {
     const html = fs.readFileSync(distFile("index.html"), "utf8");
     must(
