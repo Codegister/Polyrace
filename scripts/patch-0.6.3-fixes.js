@@ -82,6 +82,47 @@ const RESET_FROM =
 const RESET_TO =
   'for(const e of(0,R.gn)(this,Yr,"f")){if(null!=e.car&&null!=e.replay&&e.settings.recording==e.replay.recording){const r=e.replay.replay.sample(0);if(null!=r){e.car.setCarState(r,!0),e.car.setVisible(!0),e.car.isPaused=!1,e.hasEnded=!1,e.loadedFrames=0;continue}}null!=e.car&&(e.car.dispose(),e.car=null);const t=(0,R.gn)(this,ar,"f").getStartTransform();';
 
+// The track panel can mix the player's saved best ghost into a list of
+// leaderboard opponents. The saved best is local, so a mirror run still works
+// while it is pending or unverified. The switch is on by default and is
+// remembered in localStorage. The total is 10 ghosts including the player.
+const OWN_GHOST_ROW_FROM = 'd.className="button main",o&&';
+const OWN_GHOST_ROW_TO =
+  'd.className="button main",d.dataset.recordingId=l,o&&';
+
+const OWN_GHOST_CAP_FROM = '(0,R.gn)(this,el,"f").length<10&&';
+const OWN_GHOST_CAP_TO =
+  '(0,R.gn)(this,el,"f").length<(null!=this.selectionLimit?this.selectionLimit:10)&&';
+
+const OWN_GHOST_METHOD_FROM = '}dispose(){(0,R.gn)(this,qo,"f")?.cancel()';
+const OWN_GHOST_METHOD_TO =
+  "}setSelectionLimit(e){this.selectionLimit=e;const t=(0,R.gn)(this,el,\"f\");if(t.length>e){const n=t.slice(e);(0,R.GG)(this,el,t.slice(0,e),\"f\");for(const t of n){const n=(0,R.gn)(this,Oo,\"f\").querySelector('[data-recording-id=\"'+t.recordingId+'\"]');null!=n&&n.classList.remove(\"selected\")}(0,R.gn)(this,Do,\"f\").call(this,(0,R.gn)(this,el,\"f\"))}}dispose(){(0,R.gn)(this,qo,\"f\")?.cancel()";
+
+const OWN_GHOST_SETUP_FROM =
+  'const b=a.getRecord(i.profileSlot,u);(0,R.GG)(this,bl,new ol(';
+const OWN_GHOST_SETUP_TO =
+  'const b=a.getRecord(i.profileSlot,u);let includeOwnGhost=!0;try{includeOwnGhost="0"!==localStorage.getItem("polyrace-include-own-ghost")}catch(e){}this.includeOwnGhost=includeOwnGhost&&null!=b&&null!=b.recording;const makeOwnGhost=()=>{if(null==b||null==b.recording)return null;const e=i.getCurrentUserProfile();return{recording:b.recording,carStyle:e.carStyle,nickname:e.nickname,time:b.time,isSelf:!0}};(0,R.GG)(this,bl,new ol(';
+
+const OWN_GHOST_LIMIT_FROM =
+  '})),"f"),(0,R.GG)(this,ml,document.createElement("div"),"f")';
+const OWN_GHOST_LIMIT_TO =
+  '})),"f"),(0,R.gn)(this,bl,"f").setSelectionLimit(this.includeOwnGhost?9:10),(0,R.GG)(this,ml,document.createElement("div"),"f")';
+
+const OWN_GHOST_TOGGLE_FROM =
+  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),(0,R.GG)(this,yl,';
+const OWN_GHOST_TOGGLE_TO =
+  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label");e.className="include-own-ghost";const t=document.createElement("input");t.type="checkbox",t.checked=this.includeOwnGhost;const n=document.createElement("span");n.textContent="Include my ghost",e.appendChild(t),e.appendChild(n),(0,R.gn)(this,ml,"f").appendChild(e),t.addEventListener("change",(()=>{this.includeOwnGhost=t.checked;try{localStorage.setItem("polyrace-include-own-ghost",t.checked?"1":"0")}catch(e){}(0,R.gn)(this,bl,"f").setSelectionLimit(t.checked?9:10)}))})(),(0,R.GG)(this,yl,';
+
+const OWN_GHOST_WATCH_FROM =
+  'const e=(0,R.gn)(this,kl,"f");if(e.length>0)A((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();y([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}}';
+const OWN_GHOST_WATCH_TO =
+  'const e=(0,R.gn)(this,kl,"f"),o=this.includeOwnGhost?makeOwnGhost():null,s=null!=o?e.filter((e=>!e.isSelf)).slice(0,9):e;if(s.length>0)A((0,R.gn)(this,hl,"f").getRecordings(s.map((e=>e.recordingId))).then((e=>{if(e.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return e.filter((e=>null!=e)).map(((e,t)=>({recording:e.recording,carStyle:e.carStyle,nickname:s[t].nickname,time:e.time,isSelf:s[t].isSelf}))).concat(null!=o?[o]:[])})));else if(null!=b){const e=makeOwnGhost();null!=e&&y([e])}';
+
+const OWN_GHOST_PLAY_FROM =
+  'const e=(0,R.gn)(this,kl,"f");if(e.length>0)m((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();v([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}else v([])}';
+const OWN_GHOST_PLAY_TO =
+  'const e=(0,R.gn)(this,kl,"f"),o=this.includeOwnGhost?makeOwnGhost():null,s=null!=o?e.filter((e=>!e.isSelf)).slice(0,9):e;if(s.length>0)m((0,R.gn)(this,hl,"f").getRecordings(s.map((e=>e.recordingId))).then((e=>{if(e.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return e.filter((e=>null!=e)).map(((e,t)=>({recording:e.recording,carStyle:e.carStyle,nickname:s[t].nickname,time:e.time,isSelf:s[t].isSelf}))).concat(null!=o?[o]:[])})));else if(null!=b){const e=makeOwnGhost();null!=e?v([e]):v([])}else v([])';
+
 // Ghosts used to simulate 10,000 frames past the end of their recording. Two
 // seconds is enough for a slow worker to catch up.
 const GHOST_MARGIN_FROM = 'vs.set(this,void 0),As.set(this,1e4),';
@@ -130,6 +171,14 @@ function patchMain(source) {
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");
+  source = replaceOnce(source, OWN_GHOST_ROW_FROM, OWN_GHOST_ROW_TO, "own ghost row id");
+  source = replaceOnce(source, OWN_GHOST_CAP_FROM, OWN_GHOST_CAP_TO, "own ghost selection cap");
+  source = replaceOnce(source, OWN_GHOST_METHOD_FROM, OWN_GHOST_METHOD_TO, "own ghost selection trim");
+  source = replaceOnce(source, OWN_GHOST_SETUP_FROM, OWN_GHOST_SETUP_TO, "own ghost setup");
+  source = replaceOnce(source, OWN_GHOST_LIMIT_FROM, OWN_GHOST_LIMIT_TO, "own ghost initial limit");
+  source = replaceOnce(source, OWN_GHOST_TOGGLE_FROM, OWN_GHOST_TOGGLE_TO, "own ghost switch");
+  source = replaceOnce(source, OWN_GHOST_WATCH_FROM, OWN_GHOST_WATCH_TO, "own ghost in watch list");
+  source = replaceOnce(source, OWN_GHOST_PLAY_FROM, OWN_GHOST_PLAY_TO, "own ghost in play list");
   source = replaceOnce(
     source,
     'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',

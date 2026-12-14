@@ -308,6 +308,61 @@ function distFile(relativePath) {
     );
   });
 
+  await check("the track panel can mix your own ghost with opponents", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    const count = (needle) => main.split(needle).length - 1;
+    must(main.includes('n.textContent="Include my ghost"'), "the own-ghost switch is missing");
+    must(
+      main.includes('null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label")'),
+      "the switch must be hidden when the track has no local best"
+    );
+    must(
+      main.includes('localStorage.getItem("polyrace-include-own-ghost")'),
+      "the own-ghost switch is not remembered"
+    );
+    must(
+      main.includes('includeOwnGhost="0"!==localStorage.getItem'),
+      "the own-ghost switch must be on by default"
+    );
+    must(
+      count("this.includeOwnGhost?makeOwnGhost():null") === 2,
+      "Watch and Play must both use the own-ghost switch"
+    );
+    must(
+      count(".concat(null!=o?[o]:[])") === 2,
+      "Watch and Play must both add the local ghost"
+    );
+    must(
+      count("e.filter((e=>!e.isSelf)).slice(0,9)") === 2,
+      "a selected self row must not be shown twice"
+    );
+    must(
+      main.includes("setSelectionLimit(this.includeOwnGhost?9:10)"),
+      "the initial ghost limit must include your ghost"
+    );
+    must(
+      main.includes("setSelectionLimit(t.checked?9:10)"),
+      "the ghost limit must follow the switch"
+    );
+    must(main.includes("d.dataset.recordingId=l"), "selected rows need their id");
+    must(main.includes("setSelectionLimit(e)"), "the leaderboard cannot trim to 10");
+    must(
+      main.includes("name:e.settings.nickname,replay:e.replay"),
+      "the graph must still receive every ghost, including yours"
+    );
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{/.test(html),
+      "index.html must style the own-ghost switch"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{[^}]*pointer-events:\s*auto/.test(
+        html
+      ),
+      "the own-ghost switch must accept clicks"
+    );
+  });
+
   await check("deployed bundles parse after the 0.6.3 patches", () => {
     for (const file of ["main.bundle.js", "simulation_worker.bundle.js"]) {
       const source = fs.readFileSync(distFile(file), "utf8");
