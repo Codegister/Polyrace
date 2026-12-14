@@ -9,6 +9,7 @@
  *   - keyframe sampling in the ghost worker;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them;
  *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture;
+ *   - an iOS renderer that skips MSAA and caps shadow maps;
  *   - a cached compressed track string, so a reset stops deflating the track.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -189,30 +190,19 @@ const GHOST_MARGIN_TO = 'vs.set(this,void 0),As.set(this,120),';
 const GHOST_RELEASE_FROM = 't.frames>=n&&null!=e.carId&&(';
 const GHOST_RELEASE_TO = '(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&(';
 
-// iOS gives a tab far less memory than a desktop browser, and WebKit kills the
-// whole page when it runs out. ios-memory.js loads before the game and carries
-// the flag, so these patches keep full quality everywhere else:
-//   - car paint textures drop from 2048x2048 (16 MiB each, and the garage
-//     previews every pattern) to 1024x1024, with the livery drawing scaled to
-//     match so the numbers stay on the doors;
-//   - the renderer does not ask for 4x anti-aliasing on the 3D buffer;
-//   - shadow maps are capped at 2048 (quality 3), about 48 MB for three
-//     cascades instead of 768 MB at quality 5.
-const IOS_TEXTURE_FROM =
-  'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;const tex=new c.gPd(cv);tex.flipY=!1,tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;const ctx=cv.getContext("2d",{alpha:!1});if(null!=ctx){ctx.clearRect(0,0,cv.width,cv.height);const img=B.patterns[t];null!=img&&ctx.drawImage(img,0,0,cv.width,cv.height);';
-
-const IOS_TEXTURE_TO =
-  'const patternPx=window.PolyTrackIOSMemory?.carTextureSize||2048,cv=document.createElement("canvas");cv.width=patternPx,cv.height=patternPx;const tex=new c.gPd(cv);tex.flipY=!1,tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;const ctx=cv.getContext("2d",{alpha:!1});if(null!=ctx){ctx.clearRect(0,0,cv.width,cv.height),patternPx!==2048&&ctx.scale(patternPx/2048,patternPx/2048);const img=B.patterns[t];null!=img&&ctx.drawImage(img,0,0,2048,2048);';
-
+// iOS keeps the 2048 paint textures and the full Retina buffer, so the pictures
+// stay sharp. The 4x anti-aliased buffer is the largest allocation in the tab,
+// so iOS skips it, and shadow maps stop at 2048 (about 48 MB for three
+// cascades instead of 768 MB at quality 5). ios-render.js carries the flag.
 const IOS_ANTIALIAS_FROM =
   'const s={antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
 
 const IOS_ANTIALIAS_TO =
-  'const s={antialias:window.PolyTrackIOSMemory?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
+  'const s={antialias:window.PolyTrackIOSRender?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
 
 const IOS_SHADOW_FROM = 'B=function(e){switch(e){case 5:return 8192;';
 const IOS_SHADOW_TO =
-  'B=function(e){window.PolyTrackIOSMemory?.enabled&&(e=Math.min(e,3));switch(e){case 5:return 8192;';
+  'B=function(e){e=Math.min(e,window.PolyTrackIOSRender?.maxShadowQuality??5);switch(e){case 5:return 8192;';
 
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
@@ -246,16 +236,12 @@ function patchMain(source) {
     'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
     "preserve local car style during profile sync"
   );
-  // The repo bundle ships already patched, and the iOS patch below rewrites the
-  // same canvas line the pool patch inserts before. So the exact pool marker is
-  // the reliable test: it exists only after this patch has run.
+  // The repo bundle ships already patched, so the exact pool marker is the
+  // reliable test: it exists only after this patch has run.
   if (!source.includes("window.PolyTrackCarTexturePool||(window.PolyTrackCarTexturePool=")) {
     source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
   }
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
-  // Must run after the pool patch: both touch the canvas declaration, and the
-  // pool patch still contains the full-size form this one replaces.
-  source = replaceOnce(source, IOS_TEXTURE_FROM, IOS_TEXTURE_TO, "iOS car texture size");
   source = replaceOnce(source, IOS_ANTIALIAS_FROM, IOS_ANTIALIAS_TO, "iOS anti-aliasing");
   source = replaceOnce(source, IOS_SHADOW_FROM, IOS_SHADOW_TO, "iOS shadow map cap");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");

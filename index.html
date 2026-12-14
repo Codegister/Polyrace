@@ -181,10 +181,9 @@
         <!-- Resolves the API base before the game starts: `/api/` on the
              Worker/preview, the verified-only relay on static hosts. -->
         <script src="./api-base.js"></script>
-        <!-- iOS low-memory mode: sets the flag that swaps the large car
-             textures and makes the game drop anti-aliasing and big shadow
-             maps on iPad and iPhone. Must load before perf.js and the game. -->
-        <script defer="defer" src="./ios-memory.js"></script>
+        <!-- iOS renderer limits: skips the 4x anti-aliased 3D buffer and caps
+             shadow maps. Textures and pixel density stay at full quality. -->
+        <script defer="defer" src="./ios-render.js"></script>
         <!-- Adaptive render resolution: must load before the game reads the
              pixel ratio, and before any bundle creates a renderer. -->
         <script defer="defer" src="./perf.js"></script>

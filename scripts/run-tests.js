@@ -241,10 +241,10 @@ addTest("The in-game loading bar credits the author", () => {
 
 addTest("The car pattern texture is reused on reset but the pool stays bounded", () => {
   ensure(
-    /document\.createElement\("canvas"\);cv\.width=patternPx,cv\.height=patternPx;/.test(
+    /const (\w+)=document\.createElement\("canvas"\);\1\.width=2048,\1\.height=2048;/.test(
       bundle
     ),
-    "createTexture must build the paint texture size the page asks for"
+    "createTexture must build a texture for the car that asks for it"
   );
   ensure(
     bundle.includes("window.PolyTrackCarTexturePool") &&
