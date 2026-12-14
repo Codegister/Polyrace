@@ -17,6 +17,7 @@ const PUBLIC_ENTRIES = [
   "privacy.html",
   "terms.html",
   "api-base.js",
+  "ios-memory.js",
   "perf.js",
   "track-stream.js",
   "perf-ab.js",

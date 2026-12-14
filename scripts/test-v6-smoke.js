@@ -274,6 +274,7 @@ function distFile(relativePath) {
   await check("page loads the lag helpers and official multiplayer bridge", () => {
     const html = fs.readFileSync(distFile("index.html"), "utf8");
     const beforeMain = [
+      "ios-memory.js",
       "perf.js",
       "track-stream.js",
       "perf-ab.js",
@@ -290,6 +291,10 @@ function distFile(relativePath) {
       must(at >= 0, `page does not load ${file}`);
       must(at < mainAt, `${file} must load before main.bundle.js`);
     }
+    must(
+      html.indexOf('src="./ios-memory.js') < html.indexOf('src="./perf.js'),
+      "the iOS memory flag must load before perf.js reads it"
+    );
     for (const file of [
       "multiplayer/single-instance.js",
       "multiplayer/shim.js",
@@ -358,13 +363,109 @@ function distFile(relativePath) {
     );
   });
 
+  await check("iOS gets the low-memory textures, buffer and shadows", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes("ctx.drawImage(img,0,0,2048,2048)"),
+      "the paint pattern and livery must still fill the smaller iOS canvas"
+    );
+    must(
+      main.includes(
+        "window.PolyTrackIOSMemory?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)"
+      ),
+      "the iOS renderer must not allocate a 4x anti-aliased buffer"
+    );
+    must(
+      main.includes("window.PolyTrackIOSMemory?.enabled&&(e=Math.min(e,3))"),
+      "iOS shadow maps must stop at 2048 per cascade"
+    );
+    const ios = read("ios-memory.js");
+    must(
+      ios.includes("carTextureSize: isIOS ? 1024 : 2048"),
+      "only iOS may drop the car texture to 1024"
+    );
+  });
+
+  await check("perf starts iOS at 1x and never climbs back", () => {
+    const source = read("perf.js");
+    const bare = {};
+    vm.runInNewContext(source, bare);
+    const helpers = bare.__POLYTRACK_PERF__;
+    must(typeof helpers.isIOSDevice === "function", "iOS detection is missing");
+    must(
+      helpers.isIOSDevice({
+        userAgent: "Mozilla/5.0 (iPhone; CPU iPhone OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+        platform: "iPhone",
+        maxTouchPoints: 5,
+      }),
+      "an iPhone must use the iOS mode"
+    );
+    must(
+      helpers.isIOSDevice({ platform: "MacIntel", maxTouchPoints: 5 }),
+      "an iPad in desktop mode must still use the iOS mode"
+    );
+    must(
+      !helpers.isIOSDevice({ platform: "MacIntel", maxTouchPoints: 0 }),
+      "a desktop Mac must keep full quality"
+    );
+    must(
+      !helpers.isIOSDevice({
+        userAgent: "Mozilla/5.0 (Linux; Android 13; Pixel 7)",
+        platform: "Linux armv8l",
+        maxTouchPoints: 5,
+      }),
+      "an Android tablet must keep full quality"
+    );
+
+    let clock = 0;
+    let frame = null;
+    const sandbox = {
+      navigator: {
+        userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X) AppleWebKit/605.1.15",
+        platform: "iPad",
+        maxTouchPoints: 5,
+      },
+      PolyTrackIOSMemory: { enabled: true, carTextureSize: 1024 },
+      document: { hidden: false },
+      devicePixelRatio: 2,
+      performance: { now: () => clock },
+      requestAnimationFrame: (callback) => {
+        frame = callback;
+      },
+    };
+    vm.runInNewContext(source, sandbox);
+    const perf = sandbox.PolyTrackPerf;
+    must(perf.ratio === 1, `the first iOS buffer must be 1x, got ${perf.ratio}`);
+    must(perf.ladder[0] === 1, "the iOS ladder must start at 1x");
+    const run = (ms, delta) => {
+      for (let elapsed = 0; elapsed < ms; elapsed += delta) {
+        clock += delta;
+        frame(clock);
+      }
+    };
+    // 25 fps for 10 s is a very slow window, which takes a double step.
+    run(10000, 40);
+    const softened = perf.index;
+    must(
+      softened >= 1 && softened <= helpers.IOS_MAX_STEPS,
+      `slow frames must soften iOS within the cap, index ${softened}`
+    );
+    // 60 fps for 24 s is far more than the 14 clean windows a climb needs.
+    run(24000, 16.7);
+    must(
+      perf.index === softened,
+      `the iOS buffer must not climb back: ${softened} -> ${perf.index}`
+    );
+    must(perf.lowMemory === true, "the reporter must expose the iOS mode");
+  });
+
   await check("the garage does not keep every car texture alive", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
       main.includes(
-        'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;'
+        'const patternPx=window.PolyTrackIOSMemory?.carTextureSize||2048'
       ),
-      "each car must build the 2048x2048 pattern texture it asks for"
+      "each car must build the paint texture size the page asks for"
     );
     must(
       !main.includes("PolyTrackStripeTextures") &&

@@ -74,6 +74,31 @@ const GHOST_MARGIN_TO = 'vs.set(this,void 0),As.set(this,120),';
 const GHOST_RELEASE_FROM = 't.frames>=n&&null!=e.carId&&(';
 const GHOST_RELEASE_TO = '(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&(';
 
+// iOS gives a tab far less memory than a desktop browser, and WebKit kills the
+// whole page when it runs out. ios-memory.js loads before the game and carries
+// the flag, so these patches keep full quality everywhere else:
+//   - car paint textures drop from 2048x2048 (16 MiB each, and the garage
+//     previews every pattern) to 1024x1024, with the livery drawing scaled to
+//     match so the numbers stay on the doors;
+//   - the renderer does not ask for 4x anti-aliasing on the 3D buffer;
+//   - shadow maps are capped at 2048 (quality 3), about 48 MB for three
+//     cascades instead of 768 MB at quality 5.
+const IOS_TEXTURE_FROM =
+  'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;const tex=new c.gPd(cv);tex.flipY=!1,tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;const ctx=cv.getContext("2d",{alpha:!1});if(null!=ctx){ctx.clearRect(0,0,cv.width,cv.height);const img=B.patterns[t];null!=img&&ctx.drawImage(img,0,0,cv.width,cv.height);';
+
+const IOS_TEXTURE_TO =
+  'const patternPx=window.PolyTrackIOSMemory?.carTextureSize||2048,cv=document.createElement("canvas");cv.width=patternPx,cv.height=patternPx;const tex=new c.gPd(cv);tex.flipY=!1,tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;const ctx=cv.getContext("2d",{alpha:!1});if(null!=ctx){ctx.clearRect(0,0,cv.width,cv.height),patternPx!==2048&&ctx.scale(patternPx/2048,patternPx/2048);const img=B.patterns[t];null!=img&&ctx.drawImage(img,0,0,2048,2048);';
+
+const IOS_ANTIALIAS_FROM =
+  'const s={antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
+
+const IOS_ANTIALIAS_TO =
+  'const s={antialias:window.PolyTrackIOSMemory?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
+
+const IOS_SHADOW_FROM = 'B=function(e){switch(e){case 5:return 8192;';
+const IOS_SHADOW_TO =
+  'B=function(e){window.PolyTrackIOSMemory?.enabled&&(e=Math.min(e,3));switch(e){case 5:return 8192;';
+
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
 
@@ -84,6 +109,9 @@ const REPLAY_CLASS =
   'const qt=class{constructor(){Kt.set(this,[]),this.loadedFrame=0,this.keyframeStep=16,this.scratchA=null,this.scratchB=null,this.scratchFlip=0,this.kept=0,this.retained=0,this.samples=0,this.applied=0,this.snaps=0,this.misses=0,this.diag="undefined"!=typeof window&&!!window.PolyTrackReplayDiag&&(window.PolyTrackReplayDiag.register(this),!0)}push(e){const t=(0,R.gn)(this,Kt,"f");if(t.length>0){if(e.frames<=this.loadedFrame)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");this.loadedFrame=Math.max(this.loadedFrame,e.frames),(0===t.length||e.frames-t[t.length-1].frames>=this.keyframeStep||null!=e.finishFrames&&e.frames>t[t.length-1].frames)&&(t.push(e),this.kept++,this.diag&&(this.retained+=ghostStateBytes(e)))}getFrame(e){const t=(0,R.gn)(this,Kt,"f");let n=0,i=t.length-1;if(i<0||e<t[0].frames||e>t[i].frames)return null;for(;n<=i;){const r=n+i>>1;if(t[r].frames===e)return t[r];t[r].frames<e?n=r+1:i=r-1}return null}getLastFrame(){return new xt.A(this.loadedFrame)}stats(){return{frames:this.loadedFrame,keyframes:this.kept,retained:this.retained,calls:this.samples,applied:this.applied,snaps:this.snaps,misses:this.misses}}sample(e){const t=(0,R.gn)(this,Kt,"f");if(this.samples++,0===t.length||e>this.loadedFrame)return this.misses++,null;if(e<=t[0].frames)return this.applied++,t[0];let n=t[t.length-1],i=n;if(e<n.frames){let r=0,a=t.length-1;for(;a-r>1;){const s=r+a>>1;t[s].frames<=e?r=s:a=s}n=t[r],i=t[a]}const r=this.interpolate(n,i,e);return this.applied++,r.smooth||this.snaps++,r}empty(e){return{id:e.id,frames:e.frames,speedKmh:e.speedKmh,steering:e.steering,hasStarted:e.hasStarted,finishFrames:e.finishFrames,nextCheckpointIndex:e.nextCheckpointIndex,hasCheckpointToRespawnAt:e.hasCheckpointToRespawnAt,position:{x:e.position.x,y:e.position.y,z:e.position.z},quaternion:{x:e.quaternion.x,y:e.quaternion.y,z:e.quaternion.z,w:e.quaternion.w},collisionImpulses:e.collisionImpulses,wheelContact:e.wheelContact,wheelSuspensionLength:[0,0,0,0],wheelSuspensionVelocity:e.wheelSuspensionVelocity,wheelDeltaRotation:e.wheelDeltaRotation,wheelSkidInfo:e.wheelSkidInfo,brakeLightEnabled:e.brakeLightEnabled,controls:e.controls,smooth:!0}}slerp(e,t,n,i){let r=t.x*n.x+t.y*n.y+t.z*n.z+t.w*n.w,a=n.x,s=n.y,o=n.z,l=n.w;if(r<0&&(r=-r,a=-a,s=-s,o=-o,l=-l),r>.9995)return e.x=t.x+(a-t.x)*i,e.y=t.y+(s-t.y)*i,e.z=t.z+(o-t.z)*i,void(e.w=t.w+(l-t.w)*i);const c=Math.acos(r),h=Math.sin(c),d=Math.sin((1-i)*c)/h,u=Math.sin(i*c)/h;e.x=t.x*d+a*u,e.y=t.y*d+s*u,e.z=t.z*d+o*u,e.w=t.w*d+l*u}interpolate(e,t,n){null==this.scratchA&&(this.scratchA=this.empty(e),this.scratchB=this.empty(e));this.scratchFlip=1-this.scratchFlip;const i=0===this.scratchFlip?this.scratchA:this.scratchB,r=t.position.x-e.position.x,a=t.position.y-e.position.y,s=t.position.z-e.position.z,o=r*r+a*a+s*s>25;let l=o?1:(n-e.frames)/Math.max(1,t.frames-e.frames);l=Math.max(0,Math.min(1,l)),i.id=t.id,i.frames=n,i.speedKmh=e.speedKmh+(t.speedKmh-e.speedKmh)*l,i.steering=e.steering+(t.steering-e.steering)*l,i.hasStarted=t.hasStarted,i.finishFrames=t.finishFrames,i.nextCheckpointIndex=t.nextCheckpointIndex,i.hasCheckpointToRespawnAt=t.hasCheckpointToRespawnAt,i.collisionImpulses=t.collisionImpulses,i.wheelContact=t.wheelContact,i.wheelSuspensionVelocity=t.wheelSuspensionVelocity,i.wheelDeltaRotation=t.wheelDeltaRotation,i.wheelSkidInfo=t.wheelSkidInfo,i.brakeLightEnabled=t.brakeLightEnabled,i.controls=t.controls,i.position.x=e.position.x+r*l,i.position.y=e.position.y+a*l,i.position.z=e.position.z+s*l,this.slerp(i.quaternion,e.quaternion,t.quaternion,l);for(let c=0;c<4;c++)i.wheelSuspensionLength[c]=e.wheelSuspensionLength[c]+(t.wheelSuspensionLength[c]-e.wheelSuspensionLength[c])*l;return i.smooth=!o,i}};';
 
 function patchMain(source) {
+  source = replaceOnce(source, IOS_TEXTURE_FROM, IOS_TEXTURE_TO, "iOS car texture size");
+  source = replaceOnce(source, IOS_ANTIALIAS_FROM, IOS_ANTIALIAS_TO, "iOS anti-aliasing");
+  source = replaceOnce(source, IOS_SHADOW_FROM, IOS_SHADOW_TO, "iOS shadow map cap");
   source = replaceOnce(source, TRACK_FROM, TRACK_TO, "track stream mesh hook");
   source = replaceOnce(
     source,

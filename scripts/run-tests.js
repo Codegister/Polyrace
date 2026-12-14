@@ -241,10 +241,10 @@ addTest("The in-game loading bar credits the author", () => {
 
 addTest("Each car owns and disposes its pattern texture", () => {
   ensure(
-    /const (\w+)=document\.createElement\("canvas"\);\1\.width=2048,\1\.height=2048;/.test(
+    /document\.createElement\("canvas"\);cv\.width=patternPx,cv\.height=patternPx;/.test(
       bundle
     ),
-    "createTexture must build a texture for the car that asks for it"
+    "createTexture must build the paint texture size the page asks for"
   );
   ensure(
     !bundle.includes("PolyTrackStripeTextures") &&

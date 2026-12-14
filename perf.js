@@ -13,6 +13,12 @@
  * game spirals down into stutter while still asking for a resolution the
  * device cannot sustain.
  *
+ * iOS also lives under a much lower memory limit than a desktop browser, and
+ * WebKit kills the whole tab when it runs out. So on iOS this governor starts
+ * at 1:1 instead of 2x or 3x, and may only step down: a Retina buffer with 4x
+ * anti-aliasing is the largest allocation in the tab, and every ratio change
+ * reallocates it. ios-memory.js loads first and turns off that anti-aliasing.
+ *
  * This governor watches real frame pacing and, when frames stay too slow,
  * lowers the effective pixel ratio a step at a time. The game picks the new
  * value up on its next frame, so nothing has to be reloaded, patched or
@@ -65,6 +71,7 @@
 
   var MIN_RATIO = 0.7;
   var MAX_RATIO = 2;
+  var IOS_MAX_STEPS = 2; // iOS may soften only this far, and never sharpens back
   var STEP_FACTOR = 0.85;
   var MIN_FRACTION = 0.6; // never softer than 60% of the device's own ratio
 
@@ -81,6 +88,21 @@
   var FAST_DECAY = 1; // an "ok" window takes back one window of that credit
   var STEP_COOLDOWN_MS = 6000; // one step down per 6 s at most
   var RECOVER_HOLD_MS = 4000; // never climb back straight after a step down
+
+  /**
+   * iPad and iPhone, including iPadOS 13+ desktop mode. That mode reports
+   * platform "MacIntel", so a Mac's zero touch points are the difference.
+   */
+  function isIOSDevice(nav) {
+    if (!nav) return false;
+    var userAgent = typeof nav.userAgent === "string" ? nav.userAgent : "";
+    return (
+      /iPad|iPhone|iPod/.test(userAgent) ||
+      (nav.platform === "MacIntel" &&
+        typeof nav.maxTouchPoints === "number" &&
+        nav.maxTouchPoints > 1)
+    );
+  }
 
   /** Descending ratios from `max` down to MIN_RATIO, one step at a time. */
   function buildLadder(max) {
@@ -129,6 +151,8 @@
   // browser (the same pattern as api-base.js).
   global.__POLYTRACK_PERF__ = {
     buildLadder: buildLadder,
+    isIOSDevice: isIOSDevice,
+    IOS_MAX_STEPS: IOS_MAX_STEPS,
     classify: classify,
     nextFastCredit: nextFastCredit,
     floorIndexFor: floorIndexFor,
@@ -157,8 +181,19 @@
       : 1;
   if (!(nativeRatio > 0)) nativeRatio = 1;
 
-  var ladder = buildLadder(nativeRatio);
-  var maxIndex = floorIndexFor(ladder, nativeRatio);
+  // ios-memory.js sets the flag; the local check keeps the mode working if
+  // that file is ever missing or blocked.
+  var lowMemory =
+    (global.PolyTrackIOSMemory && global.PolyTrackIOSMemory.enabled === true) ||
+    isIOSDevice(global.navigator);
+
+  // iOS: start at 1:1 and never climb back. A Retina buffer with 4x MSAA is
+  // the largest allocation in the tab, and each ratio change reallocates it.
+  var topRatio = lowMemory ? 1 : nativeRatio;
+  var ladder = buildLadder(topRatio);
+  var maxIndex = lowMemory
+    ? Math.min(floorIndexFor(ladder, topRatio), IOS_MAX_STEPS)
+    : floorIndexFor(ladder, nativeRatio);
   var index = 0;
   var enabled = true;
   var passthrough = false;
@@ -220,7 +255,9 @@
   }
 
   function stepUp(at) {
-    if (index === 0) return;
+    // Never on iOS: the buffer is kept as small as the first frame made it, so
+    // a clean stretch cannot reallocate it back up to Retina size.
+    if (lowMemory || index === 0) return;
     index -= 1;
     fastWindows = 0;
     // A sharper ratio gets the same settling time a softer one gets: one bad
@@ -298,6 +335,9 @@
     },
     get nativeRatio() {
       return nativeRatio;
+    },
+    get lowMemory() {
+      return lowMemory;
     },
     get ladder() {
       return ladder.slice();
