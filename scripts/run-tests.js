@@ -1246,7 +1246,10 @@ addTest("Leaderboard policy ships with the Worker, dev proxy and audit tool", ()
 
 addTest("Track streaming is shipped and wired before the game", () => {
   const html = fs.readFileSync(path.join(repoRoot, "index.html"), "utf8");
-  ensure(html.includes('src="./track-stream.js"'), "index.html must load track-stream.js");
+  ensure(
+    /src="\.\/track-stream\.js\?v=\d+"/.test(html),
+    "index.html must load track-stream.js with a cache key, so an iPad does not keep an old streamer"
+  );
   ensure(
     html.indexOf("./track-stream.js") < html.indexOf("./main.bundle.js"),
     "track-stream.js must load before the bundle that calls into it"
