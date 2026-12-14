@@ -308,6 +308,23 @@ function distFile(relativePath) {
     }
   });
 
+  await check("the page keeps the plain URL current with a service worker", () => {
+    for (const file of ["sw.js", "sw-register.js"]) {
+      must(fs.existsSync(distFile(file)), `missing dist/${file}`);
+    }
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      html.includes('src="./sw-register.js"'),
+      "index.html does not register the service worker"
+    );
+    const sw = fs.readFileSync(distFile("sw.js"), "utf8");
+    must(
+      sw.includes('cache: "no-store"'),
+      "the worker must bypass the page cache on navigation"
+    );
+    must(sw.includes("clients.claim"), "the worker must control the page after install");
+  });
+
   await check("the pending/invalid toggle is hidden", () => {
     const html = fs.readFileSync(distFile("index.html"), "utf8");
     must(
@@ -315,6 +332,82 @@ function distFile(relativePath) {
         html
       ),
       "index.html must hide the only-verified toggle"
+    );
+  });
+
+  await check("the track panel can mix your own ghost with opponents", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    const count = (needle) => main.split(needle).length - 1;
+    must(main.includes('n.textContent="Include my ghost"'), "the own-ghost switch is missing");
+    must(
+      main.includes('null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label")'),
+      "the switch must be hidden when the track has no local best"
+    );
+    must(
+      main.includes('localStorage.getItem("polyrace-include-own-ghost")'),
+      "the own-ghost switch is not remembered"
+    );
+    must(
+      main.includes('includeOwnGhost="0"!==localStorage.getItem'),
+      "the own-ghost switch must be on by default"
+    );
+    must(
+      count("this.includeOwnGhost?makeOwnGhost():null") === 2,
+      "Watch and Play must both use the own-ghost switch"
+    );
+    must(
+      count(".concat(null!=o?[o]:[])") === 2,
+      "Watch and Play must both add the local ghost"
+    );
+    must(
+      count("e.filter((e=>!e.isSelf)).slice(0,9)") === 2,
+      "a selected self row must not be shown twice"
+    );
+    must(
+      main.includes("setSelectionLimit(this.includeOwnGhost?9:10)"),
+      "the initial ghost limit must include your ghost"
+    );
+    must(
+      main.includes("setSelectionLimit(t.checked?9:10)"),
+      "the ghost limit must follow the switch"
+    );
+    must(main.includes("d.dataset.recordingId=l"), "selected rows need their id");
+    must(main.includes("setSelectionLimit(e)"), "the leaderboard cannot trim to 10");
+    must(
+      main.includes("name:e.settings.nickname+(e.settings.isSelf?\" (You)\":\"\"),replay:e.replay"),
+      "the graph must still receive every ghost and mark yours"
+    );
+    must(main.includes('c.className="check"'), "the own-ghost switch needs a themed check mark");
+    must(
+      count('[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":"")') === 2,
+      "the Watch timer must mark your ghost in both name updates"
+    );
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{[^}]*background-color:\s*var\(--button-color\)/.test(
+        html
+      ),
+      "the own-ghost switch must use the game button theme"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost > \.check\s*\{/.test(html),
+      "the own-ghost switch must have a themed check mark"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost > input\s*\{[^}]*opacity:\s*0/.test(
+        html
+      ),
+      "the native checkbox must be hidden behind the themed check mark"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{/.test(html),
+      "index.html must style the own-ghost switch"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{[^}]*pointer-events:\s*auto/.test(
+        html
+      ),
+      "the own-ghost switch must accept clicks"
     );
   });
 
@@ -334,7 +427,18 @@ function distFile(relativePath) {
     must(main.includes("keyframeStep"), "replay keyframe buffer is missing");
     must(main.includes("PolyTrackTrack.register"), "track stream hook is missing");
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
-    must(main.includes("ghostStateBytes"), "replay diagnostic helper is missing");
+        must(
+      main.includes("ghostStateBytes"),
+      "replay diagnostic helper is missing"
+    );
+    must(
+      main.includes("if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString"),
+      "the compressed track cache is missing"
+    );
+    must(
+      main.split("this.__polyTrackSaveString=null").length - 1 === 3,
+      "the compressed track cache must be dropped when the track changes"
+    );
     must(
       !main.includes("__PolyTrackRecording"),
       "the always-on recording hook must not ship"
@@ -459,22 +563,50 @@ function distFile(relativePath) {
     must(perf.lowMemory === true, "the reporter must expose the iOS mode");
   });
 
-  await check("the garage does not keep every car texture alive", () => {
+  await check("the track selection remembers the community version group", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes('selected_community_track_group'),
+      "the community group storage key is missing"
+    );
+    must(
+      main.includes("saveCommunityTrackGroup") &&
+        main.includes("loadCommunityTrackGroup"),
+      "the community group save/load methods are missing"
+    );
+    must(
+      main.includes("savedGroup") &&
+        main.includes('loadCommunityTrackGroup()'),
+      "the track selection does not restore the saved community group"
+    );
+  });
+
+  await check("the car texture pool reuses a reset but stays bounded", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
       main.includes(
         'const patternPx=window.PolyTrackIOSMemory?.carTextureSize||2048'
       ),
-      "each car must build the paint texture size the page asks for"
+      "each new car must build the paint texture size the page asks for"
+    );
+    must(
+      main.includes("window.PolyTrackCarTexturePool") &&
+        main.includes("maxFree:1"),
+      "the pattern texture pool must be capped at one unused texture so the garage cannot fill it"
+    );
+    must(
+      main.includes("tex.dispose=function(){carTexRelease") &&
+        main.includes("oldest.realDispose.call(oldest.texture)"),
+      "the pool must free textures that no car holds"
     );
     must(
       !main.includes("PolyTrackStripeTextures") &&
         !main.includes("stripeTextureCache"),
-      "pattern textures must not be kept in a shared cache; the garage previews all 16 patterns (256 MiB) and iOS Safari kills the tab"
+      "the old unbounded cache must not come back; it killed the iOS tab"
     );
     must(
       main.includes('(0,l.gn)(this,Se,"f").dispose()'),
-      "a car must dispose its pattern texture so the garage previews free their memory"
+      "a car must dispose its pattern texture so the pool can free it"
     );
   });
 
