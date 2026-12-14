@@ -16,6 +16,11 @@
  * The game keeps its one spare paint texture, so a start reset reuses that
  * texture and stays quick.
  *
+ * A start reset disposes the old car, but the game's window.__cars debug list
+ * keeps a reference to it. Ten resets left thirteen cars in the list, nine of
+ * them already disposed. The dispose wrapper below removes a car from that
+ * list, so the list stays the size of the live cars.
+ *
  * The preview cars are the only objects in the game's own window.__cars list.
  * Race cars are a different class and are not touched. The screen is read from
  * stable UI class names, not from English text, so every language works.
@@ -83,6 +88,30 @@
     if (ui.querySelector(".menu-ui")) return "menu";
     return "other";
   }
+
+  // The game disposes the old player car on a start reset. Keep the debug
+  // list in step with the live cars, so a long race does not retain every
+  // car it has replaced. This runs once, as soon as the first car exists.
+  var pruneTimer = global.setInterval(function () {
+    var cars = global.__cars;
+    if (!cars || !cars.length) return;
+    var proto = Object.getPrototypeOf(cars[0]);
+    if (!proto || typeof proto.dispose !== "function" || proto.__polyTrackPrune) {
+      return;
+    }
+    var originalDispose = proto.dispose;
+    proto.dispose = function () {
+      try {
+        return originalDispose.apply(this, arguments);
+      } finally {
+        var list = global.__cars;
+        var at = list ? list.indexOf(this) : -1;
+        if (at !== -1) list.splice(at, 1);
+      }
+    };
+    proto.__polyTrackPrune = true;
+    global.clearInterval(pruneTimer);
+  }, 100);
 
   function free(list) {
     var cars = global.__cars;

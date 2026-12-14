@@ -525,6 +525,12 @@ function distFile(relativePath) {
         mem.includes("global.__cars"),
       "the preview cars must be freed by UI state, not by language text"
     );
+    must(
+      mem.includes("proto.__polyTrackPrune") &&
+        mem.includes("list.indexOf(this)") &&
+        mem.includes("list.splice(at, 1)"),
+      "a disposed car must leave the game's __cars list"
+    );
     const page = read("index.html");
     must(
       page.includes('src="./car-memory.js') &&
