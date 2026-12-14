@@ -462,6 +462,24 @@ function distFile(relativePath) {
     );
   });
 
+  await check("the track selection remembers the community version group", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes('selected_community_track_group'),
+      "the community group storage key is missing"
+    );
+    must(
+      main.includes("saveCommunityTrackGroup") &&
+        main.includes("loadCommunityTrackGroup"),
+      "the community group save/load methods are missing"
+    );
+    must(
+      main.includes("savedGroup") &&
+        main.includes('loadCommunityTrackGroup()'),
+      "the track selection does not restore the saved community group"
+    );
+  });
+
   await check("the car texture pool reuses a reset but stays bounded", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
