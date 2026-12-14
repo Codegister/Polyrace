@@ -505,7 +505,7 @@ function distFile(relativePath) {
     );
   });
 
-  await check("iPad frees preview cars, the spare texture and the paint canvas", () => {
+  await check("iPad frees preview cars and the paint canvas, and keeps one spare texture", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
       main.includes(
@@ -516,8 +516,8 @@ function distFile(relativePath) {
     );
     const mem = read("car-memory.js");
     must(
-      mem.includes("maxFree: 0") && mem.includes("pool.maxFree = 0"),
-      "iPad must not keep a spare paint texture"
+      !mem.includes("maxFree") && main.includes("maxFree:1"),
+      "iPad must keep the one spare paint texture for a quick reset"
     );
     must(
       mem.includes('ui.querySelector(".customization-ui")') &&
@@ -527,8 +527,8 @@ function distFile(relativePath) {
     );
     const page = read("index.html");
     must(
-      page.includes('src="./car-memory.js"') &&
-        page.indexOf('src="./car-memory.js"') <
+      page.includes('src="./car-memory.js') &&
+        page.indexOf('src="./car-memory.js') <
           page.indexOf('src="./main.bundle.js'),
       "car-memory.js must load before the game"
     );

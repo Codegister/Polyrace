@@ -7,15 +7,14 @@
  *     a 16 MB canvas in page memory. The game never disposes those cars when
  *     it leaves a screen, so a race -> menu -> garage -> menu round trip was
  *     measured at four live paint textures (89.7 MB) instead of one.
- *   - The paint-texture pool keeps one unused texture for a quick reset. That
- *     is a fair trade on a desktop, but not on an iPad.
  *   - The 2048 canvas stays attached to the texture after the upload. The GPU
  *     already has the pixels, and the game rebuilds the texture after a lost
  *     WebGL context, so the canvas is not needed.
  *
- * This script fixes all three on iPad and iPhone only. It leaves the desktop
- * path alone. The renderer, the texture size and the picture quality do not
- * change.
+ * This script fixes both on iPad and iPhone only. It leaves the desktop path
+ * alone. The renderer, the texture size and the picture quality do not change.
+ * The game keeps its one spare paint texture, so a start reset reuses that
+ * texture and stays quick.
  *
  * The preview cars are the only objects in the game's own window.__cars list.
  * Race cars are a different class and are not touched. The screen is read from
@@ -41,15 +40,6 @@
     releaseCanvas: true,
     released: 0,
   };
-
-  // Pre-create the pool with no spare texture. The bundle uses this object
-  // instead of creating its own, so a reset builds one paint texture again.
-  var pool = global.PolyTrackCarTexturePool;
-  if (pool) {
-    pool.maxFree = 0;
-  } else {
-    global.PolyTrackCarTexturePool = { clock: 0, maxFree: 0 };
-  }
 
   if (
     !global.document ||
