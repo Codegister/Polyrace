@@ -45,9 +45,9 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 * **Forward-only track streaming.** The game builds one `InstancedMesh` per
   part type/colour containing every copy of that part in the whole track, with
   `frustumCulled = false`. On a long track that submits the entire map every
-  frame, twice with shadows. `track-stream.js` keeps only the parts in front of
-  the camera in each mesh's drawn range — a small bubble plus the forward view
-  cone down the track — so a compact track that loops back on itself no longer
+  frame, twice with shadows. `track-stream.js` keeps only the parts near the
+  camera in each mesh's drawn range — a bubble around it plus a forward cone
+  down the track — so a compact track that loops back on itself no longer
   keeps its whole map loaded just because every part is physically close. A
   part is loaded once when it comes into view; a re-pack copies only the parts
   that entered or left, keeping the game's draw-call count unchanged. Solo and
@@ -127,14 +127,21 @@ How it works:
   exactly as the game made them;
 * while the race HUD (`.timer` / `.speedometer` inside `#ui`) is mounted, the
   layer keeps a loaded set per mesh. A part is in the set when it is inside the
-  bubble in front of the camera (`radius`, 140 units) or inside the forward
-  cone: out to `farRadius` (450) and `farMargin` (1.2) times the screen's
-  corner half-angle, so the whole frustum is covered. The cone only points
-  forwards, so nothing behind the camera plane is ever loaded — however close
-  a compact track loops back on itself;
-* when the camera has moved `repackStep` (64) units, or turned past `turnDot`
-  (0.6), the set slides: parts the car has passed are dropped and the parts
-  that have just come into view are appended. While it stays in view a part is
+  bubble around the camera (`radius`, 140 units) — which covers the next leg
+  of a tight turn, a loop and the start-line view in every direction — or
+  inside the forward cone: out to `farRadius` (450) and `farMargin` (1.2)
+  times the screen's corner half-angle, so the whole frustum is covered. The
+  cone is judged on a horizontal heading normalized from the camera direction,
+  so a steep camera (looking down at the car, up a loop) cannot shrink it to a
+  sliver and leave the next segment unloaded. Past the bubble the cone only
+  points forwards, so a compact track that loops back on itself does not keep
+  its far side loaded;
+* when the camera has moved `repackStep` (64) units in any direction — height
+  included, so a loop, a drop or a jump moves the window — or turned past
+  `turnDot` (0.6), the set slides: parts the car has passed are dropped and
+  the parts that have just come into view are appended. A big pitch change
+  with no movement (the start-line view swinging behind the car) also re-packs.
+  While it stays in view a part is
   loaded once: it is not copied into the buffer again. A dropped slot is
   filled from the end of the set, so the drawn range always stays a dense
   prefix;
@@ -167,7 +174,7 @@ How it works:
 Tune or verify it from the browser console (or with `?trackstream=debug`):
 
 ```js
-PolyTrackTrack.config.radius = 90;        // smaller bubble in front of the car
+PolyTrackTrack.config.radius = 140;       // the bubble around the camera
 PolyTrackTrack.config.farRadius = 360;   // shorter view down the track
 PolyTrackTrack.config.repackStep = 96;   // fewer, larger re-packs
 PolyTrackTrack.config.uploadBytesPerFrame = 256 * 1024; // smaller slices
@@ -183,11 +190,11 @@ On a device with no console (an iPad), set the near sphere radius from the URL:
 
 | URL | Effect |
 | --- | --- |
-| `/?trackradius=40` | The default radius |
-| `/?trackradius=60` | A wider sphere: less pop-in, more geometry |
-| `/?trackradius=25` | A smaller sphere: more pop-in, less work |
+| `/?trackradius=140` | The default bubble |
+| `/?trackradius=220` | A wider bubble: less pop-in on tight turns, more geometry |
+| `/?trackradius=80` | A smaller bubble: more pop-in, less work |
 
-A value that is not a positive number keeps the default of 40. Combine it with
+A value that is not a positive number keeps the default of 140. Combine it with
 `&trackstream=debug` to log what the layer loads.
 
 ---

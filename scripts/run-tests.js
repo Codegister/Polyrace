@@ -1517,6 +1517,32 @@ function streamFixture() {
       }
     };
   }
+  // A pitched camera whose direction is a unit vector, like the real one: at
+  // pitch -0.9993 it looks almost straight down and its horizontal part is
+  // only 0.036 - the start-line view on a stunt track.
+  function cameraTilt(x, y, z, yaw, pitch) {
+    const horizontal = Math.sqrt(Math.max(0, 1 - pitch * pitch));
+    const dx = Math.sin(yaw) * horizontal;
+    const dz = -Math.cos(yaw) * horizontal;
+    return {
+      fov: 60,
+      aspect: 1.5,
+      position: {
+        x,
+        y,
+        z,
+        clone() {
+          return { x, y, z };
+        }
+      },
+      getWorldDirection(v) {
+        v.x = dx;
+        v.y = pitch;
+        v.z = dz;
+        return v;
+      }
+    };
+  }
   function cameraAt(x, y, z) {
     return cameraLook(x, y, z, 0, 0);
   }
@@ -1528,7 +1554,8 @@ function streamFixture() {
     partAt,
     lineParts,
     cameraAt,
-    cameraLook
+    cameraLook,
+    cameraTilt
   };
 }
 
@@ -1537,6 +1564,14 @@ function streamDrawnZ(mesh, count) {
   const out = [];
   const arr = mesh.instanceMatrix.array;
   for (let i = 0; i < count; i += 1) out.push(arr[i * 16 + 14]);
+  return out;
+}
+
+// The y of every instance currently in a mesh's drawn prefix.
+function streamDrawnY(mesh, count) {
+  const out = [];
+  const arr = mesh.instanceMatrix.array;
+  for (let i = 0; i < count; i += 1) out.push(arr[i * 16 + 13]);
   return out;
 }
 
@@ -1569,18 +1604,18 @@ addTest("Track streaming radius can be set from the URL", () => {
     ensure(sandbox.PolyTrackTrack, `no API for search "${search}"`);
     return sandbox.PolyTrackTrack;
   };
-  ensure(load("").config.radius === 40, "the default radius must stay 40");
+  ensure(load("").config.radius === 140, "the default radius must stay 140");
   ensure(load("?trackradius=90").config.radius === 90, "a URL radius must be applied");
   ensure(
     load("?trackradius=55.5&trackstream=debug").config.radius === 55.5,
     "a decimal radius must be applied next to another flag"
   );
   ensure(
-    load("?trackradius=abc").config.radius === 40,
+    load("?trackradius=abc").config.radius === 140,
     "a non-numeric radius must keep the default"
   );
-  ensure(load("?trackradius=0").config.radius === 40, "a zero radius must keep the default");
-  ensure(load("?trackradius=-5").config.radius === 40, "a negative radius must keep the default");
+  ensure(load("?trackradius=0").config.radius === 140, "a zero radius must keep the default");
+  ensure(load("?trackradius=-5").config.radius === 140, "a negative radius must keep the default");
 });
 
 addTest("Track streaming loads only the track ahead of the car", () => {
@@ -1758,6 +1793,88 @@ addTest("Track streaming loads only the track ahead of the car", () => {
   api.release(smallEnv);
 });
 
+addTest("A steep camera keeps the road ahead loaded", () => {
+  const f = streamFixture();
+  const api = f.api;
+  api.config.minInstances = 100;
+  const scene = f.makeScene();
+  const env = { scene };
+  const parts = f.lineParts(200, 5);
+  const mesh = new f.FakeMesh(parts.length);
+  api.register(env, mesh, null, parts);
+  api.finalize(env);
+  f.sandbox.document = { querySelector: () => ({}) };
+
+  // The start-line view on a stunt track: the real camera looks almost
+  // straight down, so its horizontal direction is only 0.036 long. The cone
+  // must still point down the track, not collapse to a sliver.
+  api.update(env, f.cameraTilt(0, 0, 0, 0, -0.9993));
+  const state = api.stats(env);
+  ensure(state.mode === "windowed", `steep camera mode: ${state.mode}`);
+  ensure(state.drawn > 40, `the steep view must load the track ahead: ${state.drawn}`);
+  const z = streamDrawnZ(mesh, mesh.count);
+  ensure(z.every((v) => v <= 0.001), "nothing behind the camera may load");
+  ensure(
+    Math.min(...z) < -api.config.farRadius * 0.9,
+    `the cone must still reach down the track: ${Math.min(...z)}`
+  );
+  api.release(env);
+});
+
+addTest("A vertical move re-packs the window", () => {
+  const f = streamFixture();
+  const api = f.api;
+  api.config.minInstances = 10;
+  api.config.minSpan = 0; // A vertical wall has no horizontal extent.
+  const parts = [f.partAt(0, 0, 0)]; // Sets the track bounds around the camera.
+  for (let i = 0; i < 40; i += 1) parts.push(f.partAt(0, i * 10, -200));
+  const scene = f.makeScene();
+  const env = { scene };
+  const mesh = new f.FakeMesh(parts.length);
+  api.register(env, mesh, null, parts);
+  api.finalize(env);
+  f.sandbox.document = { querySelector: () => ({}) };
+
+  api.update(env, f.cameraAt(0, 0, 0));
+  const first = api.stats(env);
+  ensure(first.mode === "windowed", `first mode: ${first.mode}`);
+  const firstY = streamDrawnY(mesh, mesh.count);
+  ensure(firstY.length > 0, "the low window must load the wall");
+
+  // A loop or a jump can move the car far up with no change in x/z; that must
+  // move the window too, or the wall ahead stays blank.
+  api.update(env, f.cameraAt(0, 300, 0));
+  const after = api.stats(env);
+  ensure(after.packs > first.packs, "a vertical move must re-pack");
+  const afterY = streamDrawnY(mesh, mesh.count);
+  ensure(afterY.some((y) => y > 250), "the window must follow the car up the wall");
+  ensure(!afterY.some((y) => y < 20), "the old window must be dropped");
+  api.release(env);
+});
+
+addTest("The start-line view swinging behind the car re-packs", () => {
+  const f = streamFixture();
+  const api = f.api;
+  api.config.minInstances = 100;
+  const scene = f.makeScene();
+  const env = { scene };
+  const parts = f.lineParts(200, 5);
+  const mesh = new f.FakeMesh(parts.length);
+  api.register(env, mesh, null, parts);
+  api.finalize(env);
+  f.sandbox.document = { querySelector: () => ({}) };
+
+  // The camera does not move at the race start; only its pitch changes from
+  // straight down to the chase view, and the visible set changes with it.
+  api.update(env, f.cameraTilt(0, 50, 0, 0, -0.9993));
+  const first = api.stats(env);
+  ensure(first.mode === "windowed", `first mode: ${first.mode}`);
+  api.update(env, f.cameraAt(0, 50, 0));
+  const after = api.stats(env);
+  ensure(after.packs > first.packs, "the pitch swing must force a re-pack");
+  api.release(env);
+});
+
 addTest("A re-pack reuses loaded instances instead of reloading them", () => {
   const f = streamFixture();
   const api = f.api;
@@ -1829,7 +1946,10 @@ addTest("A re-pack reuses loaded instances instead of reloading them", () => {
     second.writes - writesBefore < second.drawn,
     `a re-pack must not rewrite the window: ${second.writes - writesBefore}`
   );
-  ensure(second.entered > 0 && second.left > 0, "the window must have slid");
+  // The near bubble keeps the last 140 units behind the camera loaded, so a
+  // step of 64 units loads the new far edge but drops nothing behind the
+  // start of this fixture. The vertical-move test covers dropping parts.
+  ensure(second.entered > 0, "the window must load the new far edge");
   ensure(drawnZ.every((z) => z <= 0.001), "the window must stay around the car");
   ensure(new Set(drawnZ).size === drawnZ.length, "no part may be loaded twice");
 
