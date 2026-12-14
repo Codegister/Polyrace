@@ -234,6 +234,33 @@ function patchMain(source) {
     'const i=n.sample(t);if(null==i)throw new Error("Car Replay missing frame");',
     "replay graph sampling"
   );
+  // Remember the community-track version group (0.5.2, 0.6.3, ...) the
+  // player last used. Without this, a new track-selection screen starts at
+  // the first group and sends a 0.5.2 player back to the 0.6.3 section.
+  source = replaceOnce(
+    source,
+    'trackSelectionTabKey:Fu+"selected_track_tab",unlockedCarStylesKey:Fu+"unlocked_car_styles"',
+    'trackSelectionTabKey:Fu+"selected_track_tab",communityTrackGroupKey:Fu+"selected_community_track_group",unlockedCarStylesKey:Fu+"unlocked_car_styles"',
+    "community track group storage key"
+  );
+  source = replaceOnce(
+    source,
+    'return"official"}saveUnlockedCarStyles',
+    'return"official"}saveCommunityTrackGroup(e){try{(0,R.gn)(this,Hu,"f").setItem(Ou.communityTrackGroupKey,e)}catch(e){console.error(e)}}loadCommunityTrackGroup(){try{const e=(0,R.gn)(this,Hu,"f").getItem(Ou.communityTrackGroupKey);if("string"==typeof e&&e.length>0)return e}catch(e){console.error(e)}return null}saveUnlockedCarStyles',
+    "community track group storage methods"
+  );
+  source = replaceOnce(
+    source,
+    'se=function(e){(0,i.GG)(this,N,e,"f");',
+    'se=function(e){(0,i.GG)(this,N,e,"f"),(0,i.gn)(this,M,"f").saveCommunityTrackGroup(e);',
+    "save community track group on selection"
+  );
+  source = replaceOnce(
+    source,
+    'if(null==c){null==(0,i.gn)(this,N,"f")&&(0,i.GG)(this,N,n,"f");',
+    'if(null==c){if(null==(0,i.gn)(this,N,"f")){const savedGroup=(0,i.gn)(this,M,"f").loadCommunityTrackGroup();(0,i.GG)(this,N,null!=savedGroup?savedGroup:n,"f")}',
+    "restore community track group"
+  );
   return source;
 }
 
