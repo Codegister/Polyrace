@@ -505,6 +505,45 @@ function distFile(relativePath) {
     );
   });
 
+  await check("iPad frees preview cars, the spare texture and the paint canvas", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        "tex.onUpdate=function(t){try{const m=window.PolyTrackCarMemory;"
+      ) &&
+        main.includes("m.releaseCanvas&&t.image&&(t.image.width=0,t.image.height=0"),
+      "the paint canvas must be released after upload"
+    );
+    const mem = read("car-memory.js");
+    must(
+      mem.includes("maxFree: 0") && mem.includes("pool.maxFree = 0"),
+      "iPad must not keep a spare paint texture"
+    );
+    must(
+      mem.includes('ui.querySelector(".customization-ui")') &&
+        mem.includes('ui.querySelector(".menu-ui")') &&
+        mem.includes("global.__cars"),
+      "the preview cars must be freed by UI state, not by language text"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./car-memory.js"') &&
+        page.indexOf('src="./car-memory.js"') <
+          page.indexOf('src="./main.bundle.js'),
+      "car-memory.js must load before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"car-memory.js"'),
+      "car-memory.js must ship to Pages"
+    );
+    must(
+      main.includes(
+        'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;'
+      ),
+      "the paint texture must stay 2048x2048"
+    );
+  });
+
   await check("the track selection remembers the community version group", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(

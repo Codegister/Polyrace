@@ -19,6 +19,7 @@ const PUBLIC_ENTRIES = [
   "api-base.js",
   "sw.js",
   "sw-register.js",
+  "car-memory.js",
   "perf.js",
   "track-stream.js",
   "perf-ab.js",

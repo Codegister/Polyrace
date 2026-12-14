@@ -9,6 +9,7 @@
  *   - keyframe sampling in the ghost worker;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them;
  *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture;
+ *   - a paint canvas released after the GPU has the pixels (iPad only);
  *   - a cached compressed track string, so a reset stops deflating the track.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -199,6 +200,15 @@ const GHOST_MARGIN_TO = 'vs.set(this,void 0),As.set(this,120),';
 const GHOST_RELEASE_FROM = 't.frames>=n&&null!=e.carId&&(';
 const GHOST_RELEASE_TO = '(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&(';
 
+// A 2048x2048 canvas is 16 MiB of page memory. After the first upload the GPU
+// has the pixels, and the game rebuilds the texture after a lost WebGL context
+// (the car's context-restored listener calls createTexture again). car-memory.js
+// sets the flag on iPad only; every other device keeps the canvas.
+const CAR_CANVAS_FROM = 'tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;';
+
+const CAR_CANVAS_TO =
+  'tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0,tex.onUpdate=function(t){try{const m=window.PolyTrackCarMemory;m&&m.releaseCanvas&&t.image&&(t.image.width=0,t.image.height=0,m.released=(m.released||0)+1)}catch(e){}};';
+
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
 
@@ -237,6 +247,7 @@ function patchMain(source) {
     source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
   }
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
+  source = replaceOnce(source, CAR_CANVAS_FROM, CAR_CANVAS_TO, "car canvas release");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
   source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
   source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");
