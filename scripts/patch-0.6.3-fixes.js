@@ -9,6 +9,7 @@
  *   - keyframe sampling in the ghost worker;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them;
  *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture;
+ *   - an iOS renderer that skips MSAA and caps shadow maps;
  *   - a cached compressed track string, so a reset stops deflating the track.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -120,6 +121,65 @@ const RESET_FROM =
 const RESET_TO =
   'for(const e of(0,R.gn)(this,Yr,"f")){if(null!=e.car&&null!=e.replay&&e.settings.recording==e.replay.recording){const r=e.replay.replay.sample(0);if(null!=r){e.car.setCarState(r,!0),e.car.setVisible(!0),e.car.isPaused=!1,e.hasEnded=!1,e.loadedFrames=0;continue}}null!=e.car&&(e.car.dispose(),e.car=null);const t=(0,R.gn)(this,ar,"f").getStartTransform();';
 
+// The track panel can mix the player's saved best ghost into a list of
+// leaderboard opponents. The saved best is local, so a mirror run still works
+// while it is pending or unverified. The switch is on by default and is
+// remembered in localStorage. The total is 10 ghosts including the player.
+const OWN_GHOST_ROW_FROM = 'd.className="button main",o&&';
+const OWN_GHOST_ROW_TO =
+  'd.className="button main",d.dataset.recordingId=l,o&&';
+
+const OWN_GHOST_CAP_FROM = '(0,R.gn)(this,el,"f").length<10&&';
+const OWN_GHOST_CAP_TO =
+  '(0,R.gn)(this,el,"f").length<(null!=this.selectionLimit?this.selectionLimit:10)&&';
+
+const OWN_GHOST_METHOD_FROM = '}dispose(){(0,R.gn)(this,qo,"f")?.cancel()';
+const OWN_GHOST_METHOD_TO =
+  "}setSelectionLimit(e){this.selectionLimit=e;const t=(0,R.gn)(this,el,\"f\");if(t.length>e){const n=t.slice(e);(0,R.GG)(this,el,t.slice(0,e),\"f\");for(const t of n){const n=(0,R.gn)(this,Oo,\"f\").querySelector('[data-recording-id=\"'+t.recordingId+'\"]');null!=n&&n.classList.remove(\"selected\")}(0,R.gn)(this,Do,\"f\").call(this,(0,R.gn)(this,el,\"f\"))}}dispose(){(0,R.gn)(this,qo,\"f\")?.cancel()";
+
+const OWN_GHOST_SETUP_FROM =
+  'const b=a.getRecord(i.profileSlot,u);(0,R.GG)(this,bl,new ol(';
+const OWN_GHOST_SETUP_TO =
+  'const b=a.getRecord(i.profileSlot,u);let includeOwnGhost=!0;try{includeOwnGhost="0"!==localStorage.getItem("polyrace-include-own-ghost")}catch(e){}this.includeOwnGhost=includeOwnGhost&&null!=b&&null!=b.recording;const makeOwnGhost=()=>{if(null==b||null==b.recording)return null;const e=i.getCurrentUserProfile();return{recording:b.recording,carStyle:e.carStyle,nickname:e.nickname,time:b.time,isSelf:!0}};(0,R.GG)(this,bl,new ol(';
+
+const OWN_GHOST_LIMIT_FROM =
+  '})),"f"),(0,R.GG)(this,ml,document.createElement("div"),"f")';
+const OWN_GHOST_LIMIT_TO =
+  '})),"f"),(0,R.gn)(this,bl,"f").setSelectionLimit(this.includeOwnGhost?9:10),(0,R.GG)(this,ml,document.createElement("div"),"f")';
+
+const OWN_GHOST_TOGGLE_FROM =
+  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),(0,R.GG)(this,yl,';
+const OWN_GHOST_TOGGLE_TO =
+  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label");e.className="include-own-ghost";const t=document.createElement("input");t.type="checkbox",t.checked=this.includeOwnGhost;const c=document.createElement("span");c.className="check",c.setAttribute("aria-hidden","true");const n=document.createElement("span");n.className="text",n.textContent="Include my ghost",e.appendChild(t),e.appendChild(c),e.appendChild(n),(0,R.gn)(this,ml,"f").appendChild(e),t.addEventListener("change",(()=>{this.includeOwnGhost=t.checked;try{localStorage.setItem("polyrace-include-own-ghost",t.checked?"1":"0")}catch(e){}(0,R.gn)(this,bl,"f").setSelectionLimit(t.checked?9:10)}))})(),(0,R.GG)(this,yl,';
+
+const OWN_GHOST_WATCH_FROM =
+  'const e=(0,R.gn)(this,kl,"f");if(e.length>0)A((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();y([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}}';
+const OWN_GHOST_WATCH_TO =
+  'const e=(0,R.gn)(this,kl,"f"),o=this.includeOwnGhost?makeOwnGhost():null,s=null!=o?e.filter((e=>!e.isSelf)).slice(0,9):e;if(s.length>0)A((0,R.gn)(this,hl,"f").getRecordings(s.map((e=>e.recordingId))).then((e=>{if(e.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return e.filter((e=>null!=e)).map(((e,t)=>({recording:e.recording,carStyle:e.carStyle,nickname:s[t].nickname,time:e.time,isSelf:s[t].isSelf}))).concat(null!=o?[o]:[])})));else if(null!=b){const e=makeOwnGhost();null!=e&&y([e])}';
+
+const OWN_GHOST_PLAY_FROM =
+  'const e=(0,R.gn)(this,kl,"f");if(e.length>0)m((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();v([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}else v([])}';
+const OWN_GHOST_PLAY_TO =
+  'const e=(0,R.gn)(this,kl,"f"),o=this.includeOwnGhost?makeOwnGhost():null,s=null!=o?e.filter((e=>!e.isSelf)).slice(0,9):e;if(s.length>0)m((0,R.gn)(this,hl,"f").getRecordings(s.map((e=>e.recordingId))).then((e=>{if(e.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return e.filter((e=>null!=e)).map(((e,t)=>({recording:e.recording,carStyle:e.carStyle,nickname:s[t].nickname,time:e.time,isSelf:s[t].isSelf}))).concat(null!=o?[o]:[])})));else if(null!=b){const e=makeOwnGhost();null!=e?v([e]):v([])}else v([])';
+
+// The local ghost sits in the same list as the leaderboard ghosts. Append
+// "(You)" to its displayed name in the Watch graph and the timer so it is easy
+// to pick out. The stored nickname stays unchanged.
+const OWN_GHOST_GRAPH_NAME_FROM =
+  '(0,R.gn)(this,sg,"f").map((e=>({name:e.settings.nickname,replay:e.replay})))';
+const OWN_GHOST_GRAPH_NAME_TO =
+  '(0,R.gn)(this,sg,"f").map((e=>({name:e.settings.nickname+(e.settings.isSelf?" (You)":""),replay:e.replay})))';
+
+const OWN_GHOST_TIMER_NAME_FROM =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname}:null';
+const OWN_GHOST_TIMER_NAME_TO =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":"")}:null';
+
+const OWN_GHOST_TIMER_SETUP_FROM =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname,(0,R.gn)(this,vg,"f").setOverridePosition';
+const OWN_GHOST_TIMER_SETUP_TO =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":""),(0,R.gn)(this,vg,"f").setOverridePosition';
+
 // Ghosts used to simulate 10,000 frames past the end of their recording. Two
 // seconds is enough for a slow worker to catch up.
 const GHOST_MARGIN_FROM = 'vs.set(this,void 0),As.set(this,1e4),';
@@ -129,6 +189,20 @@ const GHOST_MARGIN_TO = 'vs.set(this,void 0),As.set(this,120),';
 // the finish frame falls short of the padded target.
 const GHOST_RELEASE_FROM = 't.frames>=n&&null!=e.carId&&(';
 const GHOST_RELEASE_TO = '(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&(';
+
+// iOS keeps the 2048 paint textures and the full Retina buffer, so the pictures
+// stay sharp. The 4x anti-aliased buffer is the largest allocation in the tab,
+// so iOS skips it, and shadow maps stop at 2048 (about 48 MB for three
+// cascades instead of 768 MB at quality 5). ios-render.js carries the flag.
+const IOS_ANTIALIAS_FROM =
+  'const s={antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
+
+const IOS_ANTIALIAS_TO =
+  'const s={antialias:window.PolyTrackIOSRender?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
+
+const IOS_SHADOW_FROM = 'B=function(e){switch(e){case 5:return 8192;';
+const IOS_SHADOW_TO =
+  'B=function(e){e=Math.min(e,window.PolyTrackIOSRender?.maxShadowQuality??5);switch(e){case 5:return 8192;';
 
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
@@ -162,8 +236,14 @@ function patchMain(source) {
     'n.token==t.token&&n.nickname==t.nickname&&n.countryCode==t.countryCode&&n.carStyle.serialize()==t.carStyle.serialize()&&(this.setNickname(e.nickname),this.setCountryCode(e.countryCode),this.setIsVerifier(e.isVerifier))',
     "preserve local car style during profile sync"
   );
-  source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
+  // The repo bundle ships already patched, so the exact pool marker is the
+  // reliable test: it exists only after this patch has run.
+  if (!source.includes("window.PolyTrackCarTexturePool||(window.PolyTrackCarTexturePool=")) {
+    source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
+  }
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
+  source = replaceOnce(source, IOS_ANTIALIAS_FROM, IOS_ANTIALIAS_TO, "iOS anti-aliasing");
+  source = replaceOnce(source, IOS_SHADOW_FROM, IOS_SHADOW_TO, "iOS shadow map cap");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
   source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
   source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");
@@ -171,6 +251,17 @@ function patchMain(source) {
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");
+  source = replaceOnce(source, OWN_GHOST_ROW_FROM, OWN_GHOST_ROW_TO, "own ghost row id");
+  source = replaceOnce(source, OWN_GHOST_CAP_FROM, OWN_GHOST_CAP_TO, "own ghost selection cap");
+  source = replaceOnce(source, OWN_GHOST_METHOD_FROM, OWN_GHOST_METHOD_TO, "own ghost selection trim");
+  source = replaceOnce(source, OWN_GHOST_SETUP_FROM, OWN_GHOST_SETUP_TO, "own ghost setup");
+  source = replaceOnce(source, OWN_GHOST_LIMIT_FROM, OWN_GHOST_LIMIT_TO, "own ghost initial limit");
+  source = replaceOnce(source, OWN_GHOST_TOGGLE_FROM, OWN_GHOST_TOGGLE_TO, "own ghost switch");
+  source = replaceOnce(source, OWN_GHOST_WATCH_FROM, OWN_GHOST_WATCH_TO, "own ghost in watch list");
+  source = replaceOnce(source, OWN_GHOST_PLAY_FROM, OWN_GHOST_PLAY_TO, "own ghost in play list");
+  source = replaceOnce(source, OWN_GHOST_GRAPH_NAME_FROM, OWN_GHOST_GRAPH_NAME_TO, "own ghost name in watch graph");
+  source = replaceOnce(source, OWN_GHOST_TIMER_NAME_FROM, OWN_GHOST_TIMER_NAME_TO, "own ghost name in watch timer");
+  source = replaceOnce(source, OWN_GHOST_TIMER_SETUP_FROM, OWN_GHOST_TIMER_SETUP_TO, "own ghost initial watch timer name");
   source = replaceOnce(
     source,
     'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',
@@ -184,6 +275,33 @@ function patchMain(source) {
     'const i=n.getFrame(t);if(null==i)throw new Error("Car Replay missing frame");',
     'const i=n.sample(t);if(null==i)throw new Error("Car Replay missing frame");',
     "replay graph sampling"
+  );
+  // Remember the community-track version group (0.5.2, 0.6.3, ...) the
+  // player last used. Without this, a new track-selection screen starts at
+  // the first group and sends a 0.5.2 player back to the 0.6.3 section.
+  source = replaceOnce(
+    source,
+    'trackSelectionTabKey:Fu+"selected_track_tab",unlockedCarStylesKey:Fu+"unlocked_car_styles"',
+    'trackSelectionTabKey:Fu+"selected_track_tab",communityTrackGroupKey:Fu+"selected_community_track_group",unlockedCarStylesKey:Fu+"unlocked_car_styles"',
+    "community track group storage key"
+  );
+  source = replaceOnce(
+    source,
+    'return"official"}saveUnlockedCarStyles',
+    'return"official"}saveCommunityTrackGroup(e){try{(0,R.gn)(this,Hu,"f").setItem(Ou.communityTrackGroupKey,e)}catch(e){console.error(e)}}loadCommunityTrackGroup(){try{const e=(0,R.gn)(this,Hu,"f").getItem(Ou.communityTrackGroupKey);if("string"==typeof e&&e.length>0)return e}catch(e){console.error(e)}return null}saveUnlockedCarStyles',
+    "community track group storage methods"
+  );
+  source = replaceOnce(
+    source,
+    'se=function(e){(0,i.GG)(this,N,e,"f");',
+    'se=function(e){(0,i.GG)(this,N,e,"f"),(0,i.gn)(this,M,"f").saveCommunityTrackGroup(e);',
+    "save community track group on selection"
+  );
+  source = replaceOnce(
+    source,
+    'if(null==c){null==(0,i.gn)(this,N,"f")&&(0,i.GG)(this,N,n,"f");',
+    'if(null==c){if(null==(0,i.gn)(this,N,"f")){const savedGroup=(0,i.gn)(this,M,"f").loadCommunityTrackGroup();(0,i.GG)(this,N,null!=savedGroup?savedGroup:n,"f")}',
+    "restore community track group"
   );
   return source;
 }
