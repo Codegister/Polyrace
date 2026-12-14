@@ -149,7 +149,7 @@ const OWN_GHOST_LIMIT_TO =
 const OWN_GHOST_TOGGLE_FROM =
   '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),(0,R.GG)(this,yl,';
 const OWN_GHOST_TOGGLE_TO =
-  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label");e.className="include-own-ghost";const t=document.createElement("input");t.type="checkbox",t.checked=this.includeOwnGhost;const n=document.createElement("span");n.textContent="Include my ghost",e.appendChild(t),e.appendChild(n),(0,R.gn)(this,ml,"f").appendChild(e),t.addEventListener("change",(()=>{this.includeOwnGhost=t.checked;try{localStorage.setItem("polyrace-include-own-ghost",t.checked?"1":"0")}catch(e){}(0,R.gn)(this,bl,"f").setSelectionLimit(t.checked?9:10)}))})(),(0,R.GG)(this,yl,';
+  '(0,R.GG)(this,Al,document.createElement("div"),"f"),(0,R.gn)(this,Al,"f").className="opponents-container",(0,R.gn)(this,ml,"f").appendChild((0,R.gn)(this,Al,"f")),null!=b&&null!=b.recording&&(()=>{const e=document.createElement("label");e.className="include-own-ghost";const t=document.createElement("input");t.type="checkbox",t.checked=this.includeOwnGhost;const c=document.createElement("span");c.className="check",c.setAttribute("aria-hidden","true");const n=document.createElement("span");n.className="text",n.textContent="Include my ghost",e.appendChild(t),e.appendChild(c),e.appendChild(n),(0,R.gn)(this,ml,"f").appendChild(e),t.addEventListener("change",(()=>{this.includeOwnGhost=t.checked;try{localStorage.setItem("polyrace-include-own-ghost",t.checked?"1":"0")}catch(e){}(0,R.gn)(this,bl,"f").setSelectionLimit(t.checked?9:10)}))})(),(0,R.GG)(this,yl,';
 
 const OWN_GHOST_WATCH_FROM =
   'const e=(0,R.gn)(this,kl,"f");if(e.length>0)A((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();y([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}}';
@@ -160,6 +160,24 @@ const OWN_GHOST_PLAY_FROM =
   'const e=(0,R.gn)(this,kl,"f");if(e.length>0)m((0,R.gn)(this,hl,"f").getRecordings(e.map((e=>e.recordingId))).then((t=>{if(t.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return t.filter((e=>null!=e)).map(((t,n)=>({recording:t.recording,carStyle:t.carStyle,nickname:e[n].nickname,time:t.time,isSelf:e[n].isSelf})))})));else{const e=a.getRecord(i.profileSlot,u);if(null!=e){const t=i.getCurrentUserProfile();v([{recording:e.recording,carStyle:t.carStyle,nickname:t.nickname,time:e.time,isSelf:!0}])}else v([])}';
 const OWN_GHOST_PLAY_TO =
   'const e=(0,R.gn)(this,kl,"f"),o=this.includeOwnGhost?makeOwnGhost():null,s=null!=o?e.filter((e=>!e.isSelf)).slice(0,9):e;if(s.length>0)m((0,R.gn)(this,hl,"f").getRecordings(s.map((e=>e.recordingId))).then((e=>{if(e.some((e=>null==e)))throw new Error("Failed to load at least one recording.");return e.filter((e=>null!=e)).map(((e,t)=>({recording:e.recording,carStyle:e.carStyle,nickname:s[t].nickname,time:e.time,isSelf:s[t].isSelf}))).concat(null!=o?[o]:[])})));else if(null!=b){const e=makeOwnGhost();null!=e?v([e]):v([])}else v([])';
+
+// The local ghost sits in the same list as the leaderboard ghosts. Append
+// "(You)" to its displayed name in the Watch graph and the timer so it is easy
+// to pick out. The stored nickname stays unchanged.
+const OWN_GHOST_GRAPH_NAME_FROM =
+  '(0,R.gn)(this,sg,"f").map((e=>({name:e.settings.nickname,replay:e.replay})))';
+const OWN_GHOST_GRAPH_NAME_TO =
+  '(0,R.gn)(this,sg,"f").map((e=>({name:e.settings.nickname+(e.settings.isSelf?" (You)":""),replay:e.replay})))';
+
+const OWN_GHOST_TIMER_NAME_FROM =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname}:null';
+const OWN_GHOST_TIMER_NAME_TO =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":"")}:null';
+
+const OWN_GHOST_TIMER_SETUP_FROM =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname,(0,R.gn)(this,vg,"f").setOverridePosition';
+const OWN_GHOST_TIMER_SETUP_TO =
+  '(0,R.gn)(this,vg,"f").nickname=(0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":""),(0,R.gn)(this,vg,"f").setOverridePosition';
 
 // Ghosts used to simulate 10,000 frames past the end of their recording. Two
 // seconds is enough for a slow worker to catch up.
@@ -220,6 +238,9 @@ function patchMain(source) {
   source = replaceOnce(source, OWN_GHOST_TOGGLE_FROM, OWN_GHOST_TOGGLE_TO, "own ghost switch");
   source = replaceOnce(source, OWN_GHOST_WATCH_FROM, OWN_GHOST_WATCH_TO, "own ghost in watch list");
   source = replaceOnce(source, OWN_GHOST_PLAY_FROM, OWN_GHOST_PLAY_TO, "own ghost in play list");
+  source = replaceOnce(source, OWN_GHOST_GRAPH_NAME_FROM, OWN_GHOST_GRAPH_NAME_TO, "own ghost name in watch graph");
+  source = replaceOnce(source, OWN_GHOST_TIMER_NAME_FROM, OWN_GHOST_TIMER_NAME_TO, "own ghost name in watch timer");
+  source = replaceOnce(source, OWN_GHOST_TIMER_SETUP_FROM, OWN_GHOST_TIMER_SETUP_TO, "own ghost initial watch timer name");
   source = replaceOnce(
     source,
     'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',

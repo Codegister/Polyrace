@@ -95,28 +95,75 @@
             #ui .leaderboard-ui > .button-wrapper > .button.only-verified {
                 display: none;
             }
-            /* "Include my ghost" switch in the track panel. It appears only
-               when this track has a saved local best. */
+            /* "Include my ghost" control in the track panel. It appears only
+               when this track has a saved local best. The dark strip, angled
+               corners and ForcedSquare text match the game's own buttons. */
             #ui .track-info-ui > .side-panel > .include-own-ghost {
                 display: flex;
                 align-items: center;
                 gap: 10px;
                 margin: 0 10px 10px 10px;
+                padding: 6px 12px;
+                background-color: var(--button-color);
+                clip-path: polygon(8px 0, 100% 0, calc(100% - 8px) 100%, 0 100%);
                 color: var(--text-color);
-                font-size: 20px;
+                font-size: 22px;
+                letter-spacing: 0.5px;
                 line-height: 1.2;
                 pointer-events: auto;
                 cursor: pointer;
                 user-select: none;
             }
+            #ui .track-info-ui > .side-panel > .include-own-ghost:hover {
+                background-color: var(--button-hover-color);
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost:active {
+                background-color: var(--button-active-color);
+            }
             #ui .track-info-ui > .side-panel > .include-own-ghost > input {
-                flex-shrink: 0;
-                width: 22px;
-                height: 22px;
+                position: absolute;
+                width: 1px;
+                height: 1px;
                 margin: 0;
-                accent-color: #7f9cff;
-                pointer-events: auto;
-                cursor: pointer;
+                opacity: 0;
+                pointer-events: none;
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > .check {
+                position: relative;
+                flex-shrink: 0;
+                width: 24px;
+                height: 24px;
+                box-sizing: border-box;
+                background-color: var(--surface-tertiary-color);
+                clip-path: polygon(5px 0, 100% 0, 100% calc(100% - 5px), calc(100% - 5px) 100%, 0 100%, 0 5px);
+                box-shadow: inset 0 0 0 2px #6e83c2;
+                transition: background-color 0.1s ease-in-out, box-shadow 0.1s ease-in-out;
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > input:checked + .check {
+                background-color: #3f7cff;
+                box-shadow: inset 0 0 0 2px #bcd0ff;
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > .check::after {
+                content: "";
+                position: absolute;
+                left: 8px;
+                top: 3px;
+                width: 6px;
+                height: 12px;
+                border: solid #ffffff;
+                border-width: 0 3px 3px 0;
+                transform: rotate(45deg) scale(0);
+                transition: transform 0.1s ease-in-out;
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > input:checked + .check::after {
+                transform: rotate(45deg) scale(1);
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > input:focus-visible + .check {
+                outline: 2px solid var(--text-color);
+                outline-offset: 2px;
+            }
+            #ui .track-info-ui > .side-panel > .include-own-ghost > .text {
+                white-space: nowrap;
             }
             #boot-noscript {
                 margin: 0;
@@ -157,7 +204,7 @@
              the network instead of the browser's cached copy. -->
         <script defer="defer" src="./sw-register.js"></script>
         <!-- The 0.6.3 game. -->
-        <script defer="defer" src="./main.bundle.js?v=0.7.48-own-ghost"></script>
+        <script defer="defer" src="./main.bundle.js?v=0.7.49-own-ghost-label"></script>
     </head>
     <body>
         <canvas id="screen"></canvas>

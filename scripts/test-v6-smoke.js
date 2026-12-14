@@ -369,10 +369,31 @@ function distFile(relativePath) {
     must(main.includes("d.dataset.recordingId=l"), "selected rows need their id");
     must(main.includes("setSelectionLimit(e)"), "the leaderboard cannot trim to 10");
     must(
-      main.includes("name:e.settings.nickname,replay:e.replay"),
-      "the graph must still receive every ghost, including yours"
+      main.includes("name:e.settings.nickname+(e.settings.isSelf?\" (You)\":\"\"),replay:e.replay"),
+      "the graph must still receive every ghost and mark yours"
+    );
+    must(main.includes('c.className="check"'), "the own-ghost switch needs a themed check mark");
+    must(
+      count('[(0,R.gn)(this,rg,"f")].settings.nickname+((0,R.gn)(this,sg,"f")[(0,R.gn)(this,rg,"f")].settings.isSelf?" (You)":"")') === 2,
+      "the Watch timer must mark your ghost in both name updates"
     );
     const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{[^}]*background-color:\s*var\(--button-color\)/.test(
+        html
+      ),
+      "the own-ghost switch must use the game button theme"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost > \.check\s*\{/.test(html),
+      "the own-ghost switch must have a themed check mark"
+    );
+    must(
+      /#ui \.track-info-ui > \.side-panel > \.include-own-ghost > input\s*\{[^}]*opacity:\s*0/.test(
+        html
+      ),
+      "the native checkbox must be hidden behind the themed check mark"
+    );
     must(
       /#ui \.track-info-ui > \.side-panel > \.include-own-ghost\s*\{/.test(html),
       "index.html must style the own-ghost switch"
