@@ -179,6 +179,28 @@ addTest("The Pages workflow reapplies the bundle patches before deploy", () => {
   );
 });
 
+addTest("Bundle patches are idempotent on the shipped bundle", () => {
+  // The repo bundle is kept patched, and CI copies it and patches it again.
+  // An insert-before patch whose new text still contains the old match must
+  // not insert a second copy of itself.
+  const { patchMain } = require(path.join(
+    repoRoot,
+    "scripts",
+    "patch-0.6.3-fixes.js"
+  ));
+  const source = fs.readFileSync(
+    path.join(repoRoot, "main.bundle.js"),
+    "utf8"
+  );
+  const once = patchMain(source);
+  ensure(once === source, "patching the shipped bundle must not change it");
+  ensure(patchMain(once) === once, "a second patch pass must be a no-op");
+  ensure(
+    source.split("setSelectionLimit(e)").length - 1 === 1,
+    "the bundle must not carry a duplicate selection-limit method"
+  );
+});
+
 addTest("Proxies forward the sanitised leaderboard query with its question mark", () => {
   const worker = fs.readFileSync(path.join(repoRoot, "worker", "index.js"), "utf8");
   ensure(

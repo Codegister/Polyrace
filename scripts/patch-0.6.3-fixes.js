@@ -28,6 +28,16 @@ const workerPath = path.join(repoRoot, "dist", "simulation_worker.bundle.js");
 function replaceOnce(source, from, to, label) {
   const count = source.split(from).length - 1;
   if (count === 1) {
+    // Some fixes insert a method immediately before the text they match, so
+    // the old text stays inside the new one. That single match is the patch
+    // itself; applying it again would duplicate the method.
+    if (from !== to && source.split(to).length - 1 === 1) {
+      const at = source.indexOf(to);
+      const fromAt = source.indexOf(from);
+      if (fromAt >= at && fromAt + from.length <= at + to.length) {
+        return source;
+      }
+    }
     return source.replace(from, to);
   }
   // A bundle that already carries the fix needs nothing done to it. This keeps
@@ -251,17 +261,22 @@ function patchMain(source) {
   source = replaceOnce(source, RESET_FROM, RESET_TO, "ghost start reset rewind");
   source = replaceOnce(source, GHOST_MARGIN_FROM, GHOST_MARGIN_TO, "ghost worker margin");
   source = replaceOnce(source, GHOST_RELEASE_FROM, GHOST_RELEASE_TO, "ghost worker release");
-  source = replaceOnce(source, OWN_GHOST_ROW_FROM, OWN_GHOST_ROW_TO, "own ghost row id");
-  source = replaceOnce(source, OWN_GHOST_CAP_FROM, OWN_GHOST_CAP_TO, "own ghost selection cap");
-  source = replaceOnce(source, OWN_GHOST_METHOD_FROM, OWN_GHOST_METHOD_TO, "own ghost selection trim");
-  source = replaceOnce(source, OWN_GHOST_SETUP_FROM, OWN_GHOST_SETUP_TO, "own ghost setup");
-  source = replaceOnce(source, OWN_GHOST_LIMIT_FROM, OWN_GHOST_LIMIT_TO, "own ghost initial limit");
-  source = replaceOnce(source, OWN_GHOST_TOGGLE_FROM, OWN_GHOST_TOGGLE_TO, "own ghost switch");
-  source = replaceOnce(source, OWN_GHOST_WATCH_FROM, OWN_GHOST_WATCH_TO, "own ghost in watch list");
-  source = replaceOnce(source, OWN_GHOST_PLAY_FROM, OWN_GHOST_PLAY_TO, "own ghost in play list");
-  source = replaceOnce(source, OWN_GHOST_GRAPH_NAME_FROM, OWN_GHOST_GRAPH_NAME_TO, "own ghost name in watch graph");
-  source = replaceOnce(source, OWN_GHOST_TIMER_NAME_FROM, OWN_GHOST_TIMER_NAME_TO, "own ghost name in watch timer");
-  source = replaceOnce(source, OWN_GHOST_TIMER_SETUP_FROM, OWN_GHOST_TIMER_SETUP_TO, "own ghost initial watch timer name");
+  // The 0.6.3 bundle now ships the include-own-ghost feature, so these patches
+  // only apply to an older bundle that lacks it. A newer bundle must not get
+  // a second copy of the selection-trim method.
+  if (!source.includes("setSelectionLimit")) {
+    source = replaceOnce(source, OWN_GHOST_ROW_FROM, OWN_GHOST_ROW_TO, "own ghost row id");
+    source = replaceOnce(source, OWN_GHOST_CAP_FROM, OWN_GHOST_CAP_TO, "own ghost selection cap");
+    source = replaceOnce(source, OWN_GHOST_METHOD_FROM, OWN_GHOST_METHOD_TO, "own ghost selection trim");
+    source = replaceOnce(source, OWN_GHOST_SETUP_FROM, OWN_GHOST_SETUP_TO, "own ghost setup");
+    source = replaceOnce(source, OWN_GHOST_LIMIT_FROM, OWN_GHOST_LIMIT_TO, "own ghost initial limit");
+    source = replaceOnce(source, OWN_GHOST_TOGGLE_FROM, OWN_GHOST_TOGGLE_TO, "own ghost switch");
+    source = replaceOnce(source, OWN_GHOST_WATCH_FROM, OWN_GHOST_WATCH_TO, "own ghost in watch list");
+    source = replaceOnce(source, OWN_GHOST_PLAY_FROM, OWN_GHOST_PLAY_TO, "own ghost in play list");
+    source = replaceOnce(source, OWN_GHOST_GRAPH_NAME_FROM, OWN_GHOST_GRAPH_NAME_TO, "own ghost name in watch graph");
+    source = replaceOnce(source, OWN_GHOST_TIMER_NAME_FROM, OWN_GHOST_TIMER_NAME_TO, "own ghost name in watch timer");
+    source = replaceOnce(source, OWN_GHOST_TIMER_SETUP_FROM, OWN_GHOST_TIMER_SETUP_TO, "own ghost initial watch timer name");
+  }
   source = replaceOnce(
     source,
     'createMultiplayerHostWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/host")}createMultiplayerJoinWebSocket(){if(this.determinismState!=Mo.Ok)throw new Error("WebSocket creation not allowed with non-deterministic physics");return new WebSocket(location.origin+"/"+(0,R.gn)(this,Af,"f")+"multiplayer/join")}',
