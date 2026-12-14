@@ -209,6 +209,16 @@ const CAR_CANVAS_FROM = 'tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0;
 const CAR_CANVAS_TO =
   'tex.anisotropy=e.getMaxAnisotropy(),tex.needsUpdate=!0,tex.onUpdate=function(t){try{const m=window.PolyTrackCarMemory;m&&m.releaseCanvas&&t.image&&(t.image.width=0,t.image.height=0,m.released=(m.released||0)+1)}catch(e){}};';
 
+// The game asks for a frame every time the display refreshes. A full-quality
+// 60 fps scene keeps the iPad GPU pinned and the fanless chassis hot. The
+// car-memory.js gate runs the game's animation callback at 30 fps by default;
+// ?fps=60 restores the old rate. Only the game loop is capped; the renderer,
+// resolution, textures, shadow quality and antialiasing are untouched.
+const FRAME_CAP_FROM =
+  'setAnimationLoop(e){(0,i.gn)(this,S,"f").setAnimationLoop(e)}';
+const FRAME_CAP_TO =
+  'setAnimationLoop(e){const cap=window.PolyTrackFrameCap;if(cap&&cap.wrap)e=cap.wrap(e);(0,i.gn)(this,S,"f").setAnimationLoop(e)}';
+
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
 
@@ -248,6 +258,7 @@ function patchMain(source) {
   }
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
   source = replaceOnce(source, CAR_CANVAS_FROM, CAR_CANVAS_TO, "car canvas release");
+  source = replaceOnce(source, FRAME_CAP_FROM, FRAME_CAP_TO, "iPad 60 fps render cap");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
   source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
   source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");

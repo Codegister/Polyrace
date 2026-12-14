@@ -550,6 +550,70 @@ function distFile(relativePath) {
     );
   });
 
+  await check("iPad caps the game loop at 30 fps by default without changing quality", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes("window.PolyTrackFrameCap") &&
+        main.includes(
+          'setAnimationLoop(e){const cap=window.PolyTrackFrameCap;if(cap&&cap.wrap)e=cap.wrap(e);'
+        ),
+      "the game loop must ask car-memory.js for the 60 fps gate"
+    );
+    const mem = read("car-memory.js");
+    must(
+      mem.includes("PolyTrackFrameCap") &&
+        mem.includes("wrap: function (callback)"),
+      "car-memory.js must define the frame cap"
+    );
+    must(
+      mem.includes("CAP_SLACK_MS = 2") &&
+        mem.includes("var targetFps = 30") &&
+        mem.includes("targetFps: targetFps"),
+      "the cap must default to 30 fps with display jitter slack"
+    );
+    const sandbox = {
+      navigator: {
+        userAgent: "Mozilla/5.0 (iPad; CPU OS 17_0 like Mac OS X)",
+        platform: "iPad",
+        maxTouchPoints: 5,
+      },
+      document: { querySelector() { return null; } },
+      setInterval() { return 0; },
+      clearInterval() {},
+      performance: { now() { return 0; } },
+      WeakSet,
+    };
+    sandbox.window = sandbox;
+    vm.runInNewContext(mem, sandbox);
+    const cap = sandbox.PolyTrackFrameCap;
+    must(cap && typeof cap.wrap === "function", "the cap is not exposed");
+    must(cap.targetFps === 30, "the iPad default must be 30 fps");
+    must(cap.wrap(null) === null, "a null loop must pass through");
+    const thirty = [];
+    const run30 = cap.wrap((t) => thirty.push(t));
+    for (const t of [0, 16.67, 33.34, 50.01, 66.68]) run30(t);
+    must(
+      thirty.length === 3 && thirty[1] === 33.34 && thirty[2] === 66.68,
+      `30 fps must run 3 frames in 66.68 ms, got ${thirty.join(",")}`
+    );
+    must(cap.setFps(60) === 60, "60 fps must stay available");
+    const sixty = [];
+    const run60 = cap.wrap((t) => sixty.push(t));
+    for (const t of [0, 16.67, 33.34, 50.01]) run60(t);
+    must(sixty.length === 4, `60 Hz ran ${sixty.length}/4 frames`);
+    const oneTwenty = [];
+    const run120 = cap.wrap((t) => oneTwenty.push(t));
+    for (const t of [0, 8.33, 16.67, 25, 33.34]) run120(t);
+    must(
+      oneTwenty.length === 3 &&
+        oneTwenty[1] === 16.67 &&
+        oneTwenty[2] === 33.34,
+      `120 Hz must run 3 frames at 60 fps, got ${oneTwenty.join(",")}`
+    );
+    must(cap.setFps(30) === 30, "the 30 fps default must be selectable");
+    must(cap.setFps(45) === 30, "unsupported frame rates must be ignored");
+  });
+
   await check("the track selection remembers the community version group", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(

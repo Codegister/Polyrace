@@ -1,5 +1,12 @@
 /* PolyTrack iPad memory relief.
  *
+ * The game also renders one frame per screen refresh. A 60 Hz iPad runs the
+ * full-resolution scene 60 times a second, which keeps the GPU pinned and
+ * heats the fanless chassis until iPadOS throttles the whole tablet. The
+ * frame cap below runs the game's own loop at 30, without touching the
+ * resolution, textures, shadows or antialiasing. Add ?fps=60 to restore the
+ * faster 60 fps loop.
+ *
  * Three things in the game keep memory that it no longer needs:
  *
  *   - The menu and the garage build preview cars. Every preview owns a
@@ -44,6 +51,42 @@
     isIOS: true,
     releaseCanvas: true,
     released: 0,
+  };
+
+  // The game loop is capped at 30 by default on iPad. That halves the GPU and
+  // main-thread work while keeping every texture, shadow map and pixel; it is
+  // a frame-rate change, not a picture quality change. ?fps=60 restores the
+  // 60 fps loop. The 2 ms slack keeps a normal frame from being skipped by
+  // timestamp jitter.
+  var CAP_SLACK_MS = 2;
+  var targetFps = 30;
+  try {
+    var wanted = /[?&]fps=(\d+)/.exec(global.location.search || "");
+    if (wanted && Number(wanted[1]) === 60) targetFps = 60;
+  } catch (err) {
+    /* no location, keep the 30 fps default */
+  }
+
+  global.PolyTrackFrameCap = {
+    enabled: true,
+    targetFps: targetFps,
+    frames: 0,
+    setFps: function (fps) {
+      if (fps === 30 || fps === 60) this.targetFps = fps;
+      return this.targetFps;
+    },
+    wrap: function (callback) {
+      if (typeof callback !== "function") return callback;
+      var last = -Infinity;
+      return function (time) {
+        if (!global.PolyTrackFrameCap.enabled) return callback(time);
+        var interval = 1000 / global.PolyTrackFrameCap.targetFps;
+        if (time - last < interval - CAP_SLACK_MS) return;
+        last = time;
+        global.PolyTrackFrameCap.frames++;
+        return callback(time);
+      };
+    },
   };
 
   if (
