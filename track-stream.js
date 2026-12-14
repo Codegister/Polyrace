@@ -17,14 +17,17 @@
  * forwards and nothing already loaded is loaded again.
  *
  * Which parts are in view:
- *   - anything inside a small bubble in front of the camera (radius), which
- *     keeps the immediate surroundings - the road under the car, a nearby
- *     barrier - from popping out;
+ *   - anything inside a bubble around the camera (radius), which keeps the
+ *     immediate surroundings - the road under the car, a nearby barrier, the
+ *     next leg of a tight turn or loop - from popping out;
  *   - anything further away (up to farRadius) that falls inside a cone around
- *     the camera's view direction, a little wider than the screen's field of
- *     view. The cone only extends forwards: a part behind the camera plane is
- *     never loaded, so a compact track that loops back on itself does not keep
- *     its whole map loaded just because it is close in a straight line.
+ *     the camera's horizontal heading, a little wider than the screen's field
+ *     of view. The heading is normalized on the horizontal plane, so a steep
+ *     camera (the start-line view, a loop, a wall) does not shrink the cone
+ *     to a sliver. The cone only extends forwards: a part behind the camera
+ *     plane is never loaded, so a compact track that loops back on itself
+ *     does not keep its whole map loaded just because it is close in a
+ *     straight line.
  *
  * Never loading a part twice is what keeps a re-pack cheap. When the camera
  * moves, the loaded set changes only at its edges: parts that the car has
@@ -72,11 +75,12 @@
 
   var CONFIG = {
     enabled: true,
-    // Bubble in front of the camera. Parts inside it are always loaded; this
-    // keeps the immediate surroundings (road under the car, nearby barriers)
-    // from popping when the cone happens to point away from them. Nothing
-    // behind the camera plane is ever in it.
-    radius: 40,
+    // Bubble around the camera. Parts inside it are always loaded; this keeps
+    // the immediate surroundings (road under the car, nearby barriers) and
+    // the next leg of a tight turn or loop from popping when the cone happens
+    // to point away from them. Covers every direction, including behind, but
+    // only for this short distance.
+    radius: 140,
     // How far in front of the camera parts are loaded. Beyond this, even a
     // part straight down the track is not drawn.
     farRadius: 450,
@@ -115,8 +119,9 @@
     // jump lifts the camera above every part, and restoring the whole track
     // there would upload all of it just before the window is needed again.
     boundsMargin: 24,
-    // Cosine of the angle the camera may turn before a re-pack is forced even
-    // without moving: the forward cone has changed, so the loaded set has too.
+    // Cosine of the angle the camera may turn (in yaw or pitch) before a
+    // re-pack is forced even without moving: the view has changed, so the
+    // loaded set has too.
     turnDot: 0.6,
     // Only window instances while the game's race HUD is on screen.
     requireRaceHud: true,
@@ -205,9 +210,14 @@
       settleFrames: 0,
       lastCamera: null,
       lastPackX: null,
+      lastPackY: null,
       lastPackZ: null,
       lastForwardX: 0,
       lastForwardZ: 0,
+      lastForward3X: 0,
+      lastForward3Y: 0,
+      lastForward3Z: -1,
+      headingValid: false,
       lastHudCheck: -Infinity,
       hud: true
     };
@@ -259,6 +269,47 @@
     if (z < box.minZ) dz = box.minZ - z;
     else if (z > box.maxZ) dz = z - box.maxZ;
     return dx * dx + dz * dz;
+  }
+
+  // The window judges "ahead" on the horizontal plane, so it needs a unit
+  // heading, not the raw view direction: a steeply pitched camera (the start
+  // view looking down at the car, a loop, a wall) has almost no horizontal
+  // part, so using it raw collapses the forward cone to a thin sliver and the
+  // next segment is never loaded. When the camera is vertical, keep the
+  // previous heading; before the first one, use the camera's own up axis
+  // (screen up), which points along the track in the start-line view.
+  function headingOf(camera, state) {
+    if (camera && typeof camera.getWorldDirection === "function") {
+      // The camera writes with Vector3#set and #normalize, so this scratch
+      // vector must be a real one (the position is one).
+      var forward =
+        state.heading ||
+        (state.heading =
+          camera.position && camera.position.clone
+            ? camera.position.clone()
+            : { x: 0, y: 0, z: 0 });
+      camera.getWorldDirection(forward);
+      if (isNumber(forward.x) && isNumber(forward.z)) {
+        var length = Math.sqrt(
+          forward.x * forward.x + forward.z * forward.z
+        );
+        if (length > 0.05) {
+          return { x: forward.x / length, z: forward.z / length };
+        }
+      }
+    }
+    if (state.headingValid) {
+      return { x: state.lastForwardX, z: state.lastForwardZ };
+    }
+    if (camera && camera.matrixWorld && camera.matrixWorld.elements) {
+      // Column 1 of the world matrix is the camera's local +Y (screen up).
+      var m = camera.matrixWorld.elements;
+      var ux = m[4];
+      var uz = m[6];
+      var ul = Math.sqrt(ux * ux + uz * uz);
+      if (ul > 0.05) return { x: ux / ul, z: uz / ul };
+    }
+    return { x: 0, z: -1 };
   }
 
   function computeStats(state) {
@@ -395,13 +446,15 @@
     state.mode = "originals";
     state.drawn = drawn;
     state.lastPackX = null;
+    state.lastPackY = null;
     state.lastPackZ = null;
     log("whole track restored", reason || "", drawn, "instances");
   }
 
-  // The window: a small bubble in front of the camera, plus a forward cone.
-  // A part behind the camera plane is never in it, so a compact track is not
-  // loaded back to front just because its far side is physically close.
+  // The window: a bubble around the camera, plus a forward cone. The bubble
+  // covers turns, loops and the start area in every direction; the cone
+  // reaches further down the track, so a compact track is not loaded back to
+  // front just because its far side is physically close.
   function wantsPart(part, p) {
     var e = part.matrix && part.matrix.elements;
     if (!e) return false;
@@ -413,11 +466,8 @@
     if (distance2 > p.farRadius2) return false;
     // Judge "ahead" on the horizontal plane only, so a banked turn or a
     // slope does not make a part that is still ahead in x/z look behind the
-    // camera and vanish before it is really behind the car. The forward-only
-    // rule itself stays: nothing behind the camera plane is ever loaded.
-    // The near bubble is a sphere around the car: parts inside it load in
-    // every direction, so loops, hairpins and vertical sections keep their
-    // nearby geometry instead of dropping it for being "behind".
+    // camera and vanish before it is really behind the car. The near bubble
+    // loads a part in every direction; past it the cone only looks forwards.
     if (distance2 <= p.radius2) return true;
     var horizontalDot = dx * p.forwardX + dz * p.forwardZ;
     if (horizontalDot <= 0) return false;
@@ -450,9 +500,12 @@
     );
     var halfAngle = corner * CONFIG.farMargin;
     halfAngle = Math.max(0.35, Math.min(1.5, halfAngle));
-    var forwardX = 0;
-    var forwardY = 0;
-    var forwardZ = -1;
+    var heading = headingOf(camera, state);
+    // Raw 3D direction, used to detect a big pitch change with no movement:
+    // the start-line view swings behind the car without moving the camera.
+    var dirX = heading.x;
+    var dirY = 0;
+    var dirZ = heading.z;
     if (typeof camera.getWorldDirection === "function") {
       var forward = state.forward || (state.forward = position.clone());
       camera.getWorldDirection(forward);
@@ -467,9 +520,9 @@
             forward.z * forward.z
         );
         if (forwardLength > 0.0001) {
-          forwardX = forward.x / forwardLength;
-          forwardY = forward.y / forwardLength;
-          forwardZ = forward.z / forwardLength;
+          dirX = forward.x / forwardLength;
+          dirY = forward.y / forwardLength;
+          dirZ = forward.z / forwardLength;
         }
       }
     }
@@ -477,9 +530,11 @@
       x: position.x,
       y: position.y,
       z: position.z,
-      forwardX: forwardX,
-      forwardY: forwardY,
-      forwardZ: forwardZ,
+      forwardX: heading.x,
+      forwardZ: heading.z,
+      dirX: dirX,
+      dirY: dirY,
+      dirZ: dirZ,
       radius2: radius * radius,
       farRadius2: farRadius * farRadius,
       cosFar2: Math.cos(halfAngle) * Math.cos(halfAngle)
@@ -612,17 +667,16 @@
     state.mode = "windowed";
     state.job = { p: p, index: 0, rebuild: rebuild === true };
     state.lastPackX = p.x;
+    state.lastPackY = p.y;
     state.lastPackZ = p.z;
-    // Store the horizontal heading: the turn check compares headings, and a
-    // steeply pitched camera would otherwise shrink the 3D dot and force a
-    // re-pack on every idle frame.
-    var heading = Math.sqrt(
-      p.forwardX * p.forwardX + p.forwardZ * p.forwardZ
-    );
-    if (heading > 0.0001) {
-      state.lastForwardX = p.forwardX / heading;
-      state.lastForwardZ = p.forwardZ / heading;
-    }
+    // The horizontal heading is already a unit vector; keep it for the turn
+    // check, and the raw 3D direction for the pitch check.
+    state.lastForwardX = p.forwardX;
+    state.lastForwardZ = p.forwardZ;
+    state.lastForward3X = p.dirX;
+    state.lastForward3Y = p.dirY;
+    state.lastForward3Z = p.dirZ;
+    state.headingValid = true;
     state.lastPackCamera = camera;
     pump(state, spread ? budgetFor(state) : Infinity);
   }
@@ -705,10 +759,13 @@
     }
 
     var step = Math.max(1, CONFIG.repackStep);
+    // Height counts too: a loop, a drop or a jump can move the car far
+    // without changing x/z, and the window must follow it.
     var moved2 =
       state.lastPackX === null
         ? Infinity
         : (position.x - state.lastPackX) * (position.x - state.lastPackX) +
+          (position.y - state.lastPackY) * (position.y - state.lastPackY) +
           (position.z - state.lastPackZ) * (position.z - state.lastPackZ);
     var moved = moved2 >= step * step;
     // Far beyond a re-pack step in a single frame: a respawn, a restart or a
@@ -720,18 +777,27 @@
     if (jumped && state.lastPackX !== null) state.jumps += 1;
     if (!moved && state.mode === "windowed") {
       // A sharp turn changes which way "ahead" points even without moving.
-      if (typeof camera.getWorldDirection === "function") {
+      var heading = headingOf(camera, state);
+      var dot =
+        heading.x * state.lastForwardX + heading.z * state.lastForwardZ;
+      if (dot < CONFIG.turnDot) moved = true;
+      // A big pitch change moves the visible part of the track too: the
+      // start-line view swings behind the car without the camera moving.
+      if (!moved && typeof camera.getWorldDirection === "function") {
         var forward =
           state.turnForward || (state.turnForward = position.clone());
         camera.getWorldDirection(forward);
         var length = Math.sqrt(
-          forward.x * forward.x + forward.z * forward.z
+          forward.x * forward.x +
+            forward.y * forward.y +
+            forward.z * forward.z
         );
         if (length > 0.0001) {
-          var dot =
-            (forward.x / length) * state.lastForwardX +
-            (forward.z / length) * state.lastForwardZ;
-          if (dot < CONFIG.turnDot) moved = true;
+          var pitchDot =
+            (forward.x / length) * state.lastForward3X +
+            (forward.y / length) * state.lastForward3Y +
+            (forward.z / length) * state.lastForward3Z;
+          if (pitchDot < CONFIG.turnDot) moved = true;
         }
       }
     }
