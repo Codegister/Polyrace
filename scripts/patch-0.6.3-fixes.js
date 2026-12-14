@@ -9,7 +9,6 @@
  *   - keyframe sampling in the ghost worker;
  *   - a start reset that rewinds the ghost cars instead of rebuilding them;
  *   - a bounded paint-texture pool that lets a rebuilt car reuse its texture;
- *   - an iOS renderer that skips MSAA and caps shadow maps;
  *   - a cached compressed track string, so a reset stops deflating the track.
  *
  * Every replacement must match exactly once, so a new game build fails loudly
@@ -200,20 +199,6 @@ const GHOST_MARGIN_TO = 'vs.set(this,void 0),As.set(this,120),';
 const GHOST_RELEASE_FROM = 't.frames>=n&&null!=e.carId&&(';
 const GHOST_RELEASE_TO = '(t.frames>=n||null!=t.finishFrames)&&null!=e.carId&&(';
 
-// iOS keeps the 2048 paint textures and the full Retina buffer, so the pictures
-// stay sharp. The 4x anti-aliased buffer is the largest allocation in the tab,
-// so iOS skips it, and shadow maps stop at 2048 (about 48 MB for three
-// cascades instead of 768 MB at quality 5). ios-render.js carries the flag.
-const IOS_ANTIALIAS_FROM =
-  'const s={antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
-
-const IOS_ANTIALIAS_TO =
-  'const s={antialias:window.PolyTrackIOSRender?.enabled?!1:t?.getSettingBoolean(O.A.Antialiasing)??!0,powerPreference:"high-performance",canvas:e,alpha:!0};';
-
-const IOS_SHADOW_FROM = 'B=function(e){switch(e){case 5:return 8192;';
-const IOS_SHADOW_TO =
-  'B=function(e){e=Math.min(e,window.PolyTrackIOSRender?.maxShadowQuality??5);switch(e){case 5:return 8192;';
-
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
 
@@ -252,8 +237,6 @@ function patchMain(source) {
     source = replaceOnce(source, TEXTURE_START_FROM, TEXTURE_START_TO, "car texture pool");
   }
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
-  source = replaceOnce(source, IOS_ANTIALIAS_FROM, IOS_ANTIALIAS_TO, "iOS anti-aliasing");
-  source = replaceOnce(source, IOS_SHADOW_FROM, IOS_SHADOW_TO, "iOS shadow map cap");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
   source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
   source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");

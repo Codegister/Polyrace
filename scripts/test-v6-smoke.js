@@ -462,7 +462,7 @@ function distFile(relativePath) {
     );
   });
 
-  await check("iOS keeps full textures and resolution, and only skips MSAA", () => {
+  await check("iOS keeps the full desktop renderer quality", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(
       main.includes(
@@ -471,27 +471,30 @@ function distFile(relativePath) {
       "the paint texture must stay 2048x2048 on every device"
     );
     must(
-      main.includes("window.PolyTrackIOSRender?.enabled?!1:t?.getSettingBoolean"),
-      "iOS must skip the 4x anti-aliased buffer"
+      main.includes("antialias:t?.getSettingBoolean(O.A.Antialiasing)??!0"),
+      "the renderer must ask for anti-aliasing on every device"
     );
     must(
-      main.includes("window.PolyTrackIOSRender?.maxShadowQuality??5"),
-      "iOS must cap shadow maps at 2048"
+      main.includes("B=function(e){switch(e){case 5:return 8192;"),
+      "shadow maps must keep the full setting on every device"
+    );
+    for (const marker of [
+      "PolyTrackIOSMemory",
+      "PolyTrackIOSRender",
+      "patternPx",
+      "carTextureSize",
+      "maxShadowQuality",
+    ]) {
+      must(!main.includes(marker), `${marker} must not ship`);
+    }
+    must(
+      !read("index.html").includes("ios-memory.js") &&
+        !read("index.html").includes("ios-render.js"),
+      "the page must not load an iOS quality mode"
     );
     must(
-      !main.includes("PolyTrackIOSMemory") &&
-        !main.includes("patternPx") &&
-        !main.includes("carTextureSize"),
-      "the texture and resolution downgrade must not come back"
-    );
-    const ios = read("ios-render.js");
-    must(
-      ios.includes("maxShadowQuality: isIOS ? 3 : 5"),
-      "only iOS may cap shadow maps"
-    );
-    must(
-      !read("index.html").includes("ios-memory.js"),
-      "the old iOS low-memory mode must not load"
+      !fs.existsSync(path.join(__dirname, "..", "ios-render.js")),
+      "the iOS renderer flag file must be gone"
     );
     const perf = read("perf.js");
     must(
