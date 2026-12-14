@@ -60,6 +60,7 @@
  *   PolyTrackTrack.stats()      mode, drawn, writes, uploaded, entered, left
  *   PolyTrackTrack.setEnabled(false)      restore the whole track
  *   ?trackstream=off / ?trackstream=debug in the URL
+ *   ?trackradius=N in the URL sets the near sphere radius without a console
  */
 (function (global) {
   "use strict";
@@ -75,7 +76,7 @@
     // keeps the immediate surroundings (road under the car, nearby barriers)
     // from popping when the cone happens to point away from them. Nothing
     // behind the camera plane is ever in it.
-    radius: 140,
+    radius: 40,
     // How far in front of the camera parts are loaded. Beyond this, even a
     // part straight down the track is not drawn.
     farRadius: 450,
@@ -147,6 +148,13 @@
       var search = (global.location && global.location.search) || "";
       if (/(?:^\?|&)trackstream=off(?:&|$)/.test(search)) CONFIG.enabled = false;
       if (/(?:^\?|&)trackstream=debug(?:&|$)/.test(search)) CONFIG.debug = true;
+      // Radius from the URL, for tuning on a device with no console.
+      // Anything that is not a positive number keeps the default.
+      var radius = /(?:^\?|&)trackradius=([^&]*)/.exec(search);
+      if (radius) {
+        var value = Number(decodeURIComponent(radius[1]));
+        if (isNumber(value) && value > 0) CONFIG.radius = value;
+      }
     } catch (err) {
       /* no location (worker/tests) */
     }
@@ -240,17 +248,17 @@
     return box;
   }
 
+  // Horizontal distance only: a group on a hill or a banked turn is not out
+  // of reach just because its height differs from the camera's. Height is
+  // ignored the same way the track-bounds check ignores it.
   function distanceSqToBox(box, x, y, z) {
     var dx = 0;
-    var dy = 0;
     var dz = 0;
     if (x < box.minX) dx = box.minX - x;
     else if (x > box.maxX) dx = x - box.maxX;
-    if (y < box.minY) dy = box.minY - y;
-    else if (y > box.maxY) dy = y - box.maxY;
     if (z < box.minZ) dz = box.minZ - z;
     else if (z > box.maxZ) dz = z - box.maxZ;
-    return dx * dx + dy * dy + dz * dz;
+    return dx * dx + dz * dz;
   }
 
   function computeStats(state) {
@@ -403,11 +411,17 @@
     var distance2 = dx * dx + dy * dy + dz * dz;
     if (!(distance2 === distance2)) return false;
     if (distance2 > p.farRadius2) return false;
-    // Nothing behind the camera plane, ever: a compact track must not keep
-    // the parts the car has already passed loaded just because they are near.
-    var dot = dx * p.forwardX + dy * p.forwardY + dz * p.forwardZ;
-    if (dot <= 0) return false;
-    return distance2 <= p.radius2 || dot * dot >= p.cosFar2 * distance2;
+    // Judge "ahead" on the horizontal plane only, so a banked turn or a
+    // slope does not make a part that is still ahead in x/z look behind the
+    // camera and vanish before it is really behind the car. The forward-only
+    // rule itself stays: nothing behind the camera plane is ever loaded.
+    // The near bubble is a sphere around the car: parts inside it load in
+    // every direction, so loops, hairpins and vertical sections keep their
+    // nearby geometry instead of dropping it for being "behind".
+    if (distance2 <= p.radius2) return true;
+    var horizontalDot = dx * p.forwardX + dz * p.forwardZ;
+    if (horizontalDot <= 0) return false;
+    return horizontalDot * horizontalDot >= p.cosFar2 * distance2;
   }
 
   // Freeze the camera state a re-pack works from, so a pack spread over

@@ -1,0 +1,37 @@
+name: Update Track of the Week archive
+
+on:
+  schedule:
+    - cron: "0 6 * * 1"
+  workflow_dispatch:
+
+permissions:
+  contents: write
+
+jobs:
+  archive:
+    runs-on: ubuntu-latest
+    steps:
+      - uses: actions/checkout@v4
+
+      - uses: actions/setup-node@v4
+        with:
+          node-version: 20
+
+      - name: Archive current Track of the Week
+        run: node scripts/update-track-of-the-week.js
+
+      - name: Refresh track fallbacks
+        run: npm run update-fallbacks
+
+      - name: Commit changes if any
+        run: |
+          git config user.name "github-actions[bot]"
+          git config user.email "github-actions[bot]@users.noreply.github.com"
+          git add tracks/ main.bundle.js multiplayer/tracks.json
+          if git diff --cached --quiet; then
+            echo "No changes to commit"
+          else
+            git commit -m "Archive Track of the Week into community tracks"
+            git push
+          fi

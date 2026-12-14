@@ -121,6 +121,11 @@ function distFile(relativePath) {
     must(query.get("onlyVerified") === "true", "onlyVerified must be forced on");
     must(query.get("version") === "0.6.3", "the official version is missing");
     must(query.get("trackId") === "abc", "trackId was not kept");
+    const totw = new URLSearchParams(v6.officialQuery("/v6/trackOfTheWeek", ""));
+    must(
+      totw.get("version") === "0.6.3",
+      "a Track of the Week read must name the official version"
+    );
   });
 
   await check("only verified rows reach the game", () => {
@@ -298,6 +303,23 @@ function distFile(relativePath) {
     }
   });
 
+  await check("the page keeps the plain URL current with a service worker", () => {
+    for (const file of ["sw.js", "sw-register.js"]) {
+      must(fs.existsSync(distFile(file)), `missing dist/${file}`);
+    }
+    const html = fs.readFileSync(distFile("index.html"), "utf8");
+    must(
+      html.includes('src="./sw-register.js"'),
+      "index.html does not register the service worker"
+    );
+    const sw = fs.readFileSync(distFile("sw.js"), "utf8");
+    must(
+      sw.includes('cache: "no-store"'),
+      "the worker must bypass the page cache on navigation"
+    );
+    must(sw.includes("clients.claim"), "the worker must control the page after install");
+  });
+
   await check("the pending/invalid toggle is hidden", () => {
     const html = fs.readFileSync(distFile("index.html"), "utf8");
     must(
@@ -379,7 +401,18 @@ function distFile(relativePath) {
     must(main.includes("keyframeStep"), "replay keyframe buffer is missing");
     must(main.includes("PolyTrackTrack.register"), "track stream hook is missing");
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
-    must(main.includes("ghostStateBytes"), "replay diagnostic helper is missing");
+        must(
+      main.includes("ghostStateBytes"),
+      "replay diagnostic helper is missing"
+    );
+    must(
+      main.includes("if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString"),
+      "the compressed track cache is missing"
+    );
+    must(
+      main.split("this.__polyTrackSaveString=null").length - 1 === 3,
+      "the compressed track cache must be dropped when the track changes"
+    );
     must(
       !main.includes("__PolyTrackRecording"),
       "the always-on recording hook must not ship"
@@ -405,6 +438,35 @@ function distFile(relativePath) {
       main.includes("PolyTrackOfficialSignaling.hostWebSocket") &&
         main.includes("PolyTrackOfficialSignaling.joinWebSocket"),
       "official multiplayer signaling bridge is missing"
+    );
+  });
+
+  await check("the car texture pool reuses a reset but stays bounded", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        'const cv=document.createElement("canvas");cv.width=2048,cv.height=2048;'
+      ),
+      "each new car must still build the 2048x2048 pattern texture it asks for"
+    );
+    must(
+      main.includes("window.PolyTrackCarTexturePool") &&
+        main.includes("maxFree:1"),
+      "the pattern texture pool must be capped at one unused texture so the garage cannot fill it"
+    );
+    must(
+      main.includes("tex.dispose=function(){carTexRelease") &&
+        main.includes("oldest.realDispose.call(oldest.texture)"),
+      "the pool must free textures that no car holds"
+    );
+    must(
+      !main.includes("PolyTrackStripeTextures") &&
+        !main.includes("stripeTextureCache"),
+      "the old unbounded cache must not come back; it killed the iOS tab"
+    );
+    must(
+      main.includes('(0,l.gn)(this,Se,"f").dispose()'),
+      "a car must dispose its pattern texture so the pool can free it"
     );
   });
 

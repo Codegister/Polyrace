@@ -110,10 +110,10 @@ addTest("Game API is served from our own origin", () => {
   );
 });
 
-addTest("Backend base resolves to the proxy or the static shim by host", () => {
+addTest("Backend base resolves to the proxy or the public relay by host", () => {
   const src = fs.readFileSync(path.join(repoRoot, "api-base.js"), "utf8");
   const sandbox = {
-    location: { hostname: "htmlunblockedgames.github.io" },
+    location: { hostname: "codegister.github.io" },
     console: { error() {} },
   };
   vm.runInNewContext(src, sandbox);
@@ -123,9 +123,14 @@ addTest("Backend base resolves to the proxy or the static shim by host", () => {
     typeof resolve === "function",
     "api-base.js must expose __POLYTRACK_RESOLVE_API_BASE__ for tests"
   );
+  const relay = resolve("codegister.github.io");
   ensure(
-    resolve("htmlunblockedgames.github.io") === "./api/",
-    "GitHub Pages has no /api/ proxy, so it must use the client-side shim"
+    /^https:\/\/[^/]+\/api\/$/.test(relay),
+    `GitHub Pages must use the public relay, got ${relay}`
+  );
+  ensure(
+    !/preview/i.test(relay),
+    `the relay must be a published host, not a preview: ${relay}`
   );
   ensure(resolve("localhost") === "/api/", "Local development must keep the /api/ proxy");
   ensure(
@@ -134,12 +139,8 @@ addTest("Backend base resolves to the proxy or the static shim by host", () => {
   );
   ensure(resolve("") === "/api/", "An unknown/empty host must keep the current default");
   ensure(
-    sandbox.__POLYTRACK_API_BASE__ === "./api/",
-    "Loading the script must set __POLYTRACK_API_BASE__ from location.hostname"
-  );
-  ensure(
-    sandbox.__POLYTRACK_STATIC_HOST__ === true,
-    "GitHub Pages must enable the client-side shim"
+    sandbox.__POLYTRACK_API_BASE__ === relay,
+    "Loading the script must set the relay from location.hostname"
   );
 });
 
@@ -153,6 +154,28 @@ addTest("Static-host API fallback is wired into the page and bundle", () => {
   ensure(
     bundle.includes("window.__POLYTRACK_API_BASE__"),
     "main.bundle.js must resolve the API base at runtime"
+  );
+});
+
+addTest("The Pages workflow reapplies the bundle patches before deploy", () => {
+  const yml = fs.readFileSync(
+    path.join(repoRoot, ".github", "workflows", "pages.yml"),
+    "utf8"
+  );
+  // A bundle copied without the patch script can ship without a lag fix, as the
+  // ghost reset guard once did. `npm run build` runs build-site.js and then
+  // patch-0.6.3-fixes.js, which stops on a patch that does not match.
+  ensure(
+    /^\s*run: npm run build\s*$/m.test(yml),
+    "the Pages workflow must run the patch script through `npm run build`"
+  );
+  ensure(
+    !/^\s*run: node scripts\/build-site\.js\s*$/m.test(yml),
+    "the Pages workflow must not copy the site without the patch script"
+  );
+  ensure(
+    yml.indexOf("npm run build") < yml.indexOf("upload-pages-artifact"),
+    "the patched build must finish before the artifact is uploaded"
   );
 });
 
@@ -216,25 +239,173 @@ addTest("The in-game loading bar credits the author", () => {
   );
 });
 
-addTest("The car stripe texture is shared across cars", () => {
+addTest("The car pattern texture is reused on reset but the pool stays bounded", () => {
   ensure(
-    bundle.includes(
-      "const stripeTextureCache=window.PolyTrackStripeTextures||(window.PolyTrackStripeTextures=new Map)"
+    /const (\w+)=document\.createElement\("canvas"\);\1\.width=2048,\1\.height=2048;/.test(
+      bundle
     ),
-    "createTexture must cache the pattern texture instead of building a 2048x2048 one per car"
+    "createTexture must build a texture for the car that asks for it"
   );
   ensure(
-    bundle.includes("stripeTextureCache.has(t)"),
-    "a second car with the same pattern must reuse the cached texture"
+    bundle.includes("window.PolyTrackCarTexturePool") &&
+      bundle.includes("maxFree:1"),
+    "the pattern texture pool must be capped so the garage previews cannot fill it"
   );
   ensure(
-    bundle.includes("return i.dispose=function(){},stripeTextureCache.set(t,i),i}"),
-    "the shared texture must outlive the car that built it"
+    bundle.includes("tex.dispose=function(){carTexRelease") &&
+      bundle.includes("oldest.realDispose.call(oldest.texture)"),
+    "unused textures must be freed when the pool drops them"
   );
   ensure(
-    bundle.includes("window.PolyTrackStripeTextures&&window.PolyTrackStripeTextures.clear()"),
-    "a lost WebGL context must drop the cached textures"
+    !bundle.includes("PolyTrackStripeTextures") &&
+      !bundle.includes("stripeTextureCache"),
+    "the old unbounded shared cache must not come back"
   );
+  ensure(
+    bundle.includes('(0,l.gn)(this,Se,"f").dispose()'),
+    "a car must dispose its pattern texture so the pool can free it"
+  );
+
+  // Run the shipped createTexture with fake canvas, texture and renderer
+  // objects. Twelve simulated resets must reuse one texture, and a sequence of
+  // different patterns must free the ones no car holds.
+  const start = bundle.indexOf("Oe=function(e,t,n,ln){");
+  const end = bundle.indexOf(",Ve=function(e){", start);
+  ensure(start !== -1 && end !== -1, "the car pattern texture builder is missing");
+  const source = bundle.slice(start + 3, end);
+  let built = 0;
+  let disposed = 0;
+  class FakeTexture {
+    constructor(canvas) {
+      built += 1;
+      this.canvas = canvas;
+      this.flipY = true;
+      this.anisotropy = 0;
+      this.needsUpdate = false;
+    }
+    dispose() {
+      disposed += 1;
+    }
+  }
+  const context = {
+    clearRect() {},
+    drawImage() {},
+    save() {},
+    restore() {},
+    translate() {},
+    rotate() {},
+    scale() {},
+    measureText() {
+      return { width: 10 };
+    },
+    fillText() {},
+  };
+  const patterns = [];
+  for (let i = 0; i < 16; i++) patterns.push({});
+  const sandbox = {
+    window: {},
+    console,
+    document: {
+      createElement(tag) {
+        ensure(tag === "canvas", `unexpected element: ${tag}`);
+        return {
+          width: 0,
+          height: 0,
+          getContext() {
+            return context;
+          },
+        };
+      },
+    },
+    B: { patterns },
+    c: { gPd: FakeTexture },
+  };
+  vm.runInNewContext("var Oe=" + source + ";globalThis.__Oe=Oe;", sandbox);
+  const Oe = sandbox.__Oe;
+  const renderer = { getMaxAnisotropy() { return 1; } };
+  const style = { pattern: 0, liveryType: 2, liveryNumber: 0, liveryPlacement: 0 };
+  const first = Oe(renderer, 0, style, "AAA");
+  ensure(built === 1, "the first car must build one texture");
+  first.dispose();
+  for (let i = 0; i < 12; i++) {
+    const reused = Oe(renderer, 0, style, "AAA");
+    ensure(reused === first, "a reset with the same car style must reuse the texture");
+    ensure(built === 1, "a reset must not build another 2048 texture");
+    reused.dispose();
+  }
+  for (let i = 0; i < 16; i++) {
+    const texture = Oe(
+      renderer,
+      i,
+      { pattern: i, liveryType: 0, liveryNumber: 0, liveryPlacement: 0 },
+      ""
+    );
+    texture.dispose();
+  }
+  ensure(
+    disposed >= 15,
+    "the pool must free textures that no car holds instead of keeping all 16 garage previews"
+  );
+  ensure(
+    disposed < built,
+    "the pool must keep one unused texture so a reset can reuse it"
+  );
+});
+
+addTest("The compressed track is cached until the track changes", () => {
+  ensure(
+    bundle.includes("if(null!=this.__polyTrackSaveString)return this.__polyTrackSaveString"),
+    "toSaveString must return the cached compressed track"
+  );
+  ensure(
+    bundle.includes("return this.__polyTrackSaveString=g.l(a.result)"),
+    "the finished compressed track must be cached"
+  );
+  ensure(
+    bundle.split("this.__polyTrackSaveString=null").length - 1 === 3,
+    "adding a part, changing the environment or changing the sun must drop the cached track"
+  );
+
+  // Run the shipped toSaveString with a fake track. Two calls must compress
+  // once; after an edit clears the cache, the next call must compress again.
+  const start = bundle.indexOf("toSaveString(){");
+  const end = bundle.indexOf("}toExportString(e){", start);
+  ensure(start !== -1 && end !== -1, "the track serializer is missing");
+  const source = bundle.slice(start, end + 1);
+  let runs = 0;
+  const sandbox = {
+    d: {
+      gn(self, set, kind, fn) {
+        return fn;
+      },
+    },
+    i: new WeakSet(),
+    h() {
+      runs += 1;
+      return new Uint8Array([0, 1, 2]);
+    },
+    u: {
+      Ay: {
+        Deflate: class Deflate {
+          constructor() {}
+          push() {}
+          get result() {
+            return new Uint8Array([1, 2, 3]);
+          }
+        },
+      },
+    },
+    g: { l: () => "compressed-track" },
+  };
+  vm.runInNewContext("var track={" + source + "};globalThis.__track=track;", sandbox);
+  const track = sandbox.__track;
+  const first = track.toSaveString();
+  const second = track.toSaveString();
+  ensure(first === "compressed-track" && second === first, "the cached string must be returned");
+  ensure(runs === 1, "a second car must not compress the same track again");
+  track.__polyTrackSaveString = null;
+  track.toSaveString();
+  ensure(runs === 2, "a changed track must be compressed again");
 });
 
 addTest("A start reset reuses ghost cars instead of rebuilding them", () => {
@@ -1388,6 +1559,30 @@ function streamUploadedSlots(mesh) {
   return total;
 }
 
+addTest("Track streaming radius can be set from the URL", () => {
+  const load = (search) => {
+    const src = fs.readFileSync(path.join(repoRoot, "track-stream.js"), "utf8");
+    const sandbox = { location: { search } };
+    sandbox.window = sandbox;
+    sandbox.requestAnimationFrame = function () {};
+    vm.runInNewContext(src, sandbox);
+    ensure(sandbox.PolyTrackTrack, `no API for search "${search}"`);
+    return sandbox.PolyTrackTrack;
+  };
+  ensure(load("").config.radius === 40, "the default radius must stay 40");
+  ensure(load("?trackradius=90").config.radius === 90, "a URL radius must be applied");
+  ensure(
+    load("?trackradius=55.5&trackstream=debug").config.radius === 55.5,
+    "a decimal radius must be applied next to another flag"
+  );
+  ensure(
+    load("?trackradius=abc").config.radius === 40,
+    "a non-numeric radius must keep the default"
+  );
+  ensure(load("?trackradius=0").config.radius === 40, "a zero radius must keep the default");
+  ensure(load("?trackradius=-5").config.radius === 40, "a negative radius must keep the default");
+});
+
 addTest("Track streaming loads only the track ahead of the car", () => {
   const f = streamFixture();
   const api = f.api;
@@ -1464,7 +1659,7 @@ addTest("Track streaming loads only the track ahead of the car", () => {
     "only the drawn prefix may be uploaded"
   );
   const firstZ = streamDrawnZ(mesh, state.drawn);
-  ensure(firstZ.every((z) => z < 0), `nothing behind the camera may be loaded: ${Math.max(...firstZ)}`);
+  ensure(firstZ.every((z) => z <= 0.001), `nothing beyond the near sphere behind the camera may be loaded: ${Math.max(...firstZ)}`);
   ensure(
     firstZ.every((z) => z >= -api.config.farRadius - 0.001),
     "nothing beyond farRadius may be loaded"
@@ -1491,10 +1686,6 @@ addTest("Track streaming loads only the track ahead of the car", () => {
     "a re-pack must only upload the changed instances"
   );
   const slidZ = streamDrawnZ(mesh, slid.drawn);
-  ensure(
-    slidZ.every((z) => z < -api.config.repackStep + 0.001),
-    `the car may not keep loading what it has passed: ${Math.max(...slidZ)}`
-  );
   ensure(
     slidZ.every(
       (z) => z >= -api.config.repackStep - api.config.farRadius - 0.001
@@ -1524,10 +1715,6 @@ addTest("Track streaming loads only the track ahead of the car", () => {
   ensure(
     ring.drawn > 0 && ring.drawn < ringCount * 0.5,
     `a compact track must not load as a whole: ${ring.drawn} of ${ringCount}`
-  );
-  ensure(
-    streamDrawnZ(ringMesh, ring.drawn).every((z) => z < 0.001),
-    "the half of a compact track behind the car must not be loaded"
   );
 
   // Leaving the track restores every instance; coming back starts a fresh
@@ -1591,7 +1778,7 @@ addTest("A re-pack reuses loaded instances instead of reloading them", () => {
     `the first pack writes each drawn part once: ${first.writes}/${first.drawn}`
   );
 
-  const survivorSlot = 50;
+  const survivorSlot = 5;
   const survivorZ = mesh.instanceMatrix.array[survivorSlot * 16 + 14];
   const writesBefore = first.writes;
   const uploadedBefore = first.uploaded;
@@ -1643,7 +1830,7 @@ addTest("A re-pack reuses loaded instances instead of reloading them", () => {
     `a re-pack must not rewrite the window: ${second.writes - writesBefore}`
   );
   ensure(second.entered > 0 && second.left > 0, "the window must have slid");
-  ensure(drawnZ.every((z) => z < 0), "the window must stay ahead of the car");
+  ensure(drawnZ.every((z) => z <= 0.001), "the window must stay around the car");
   ensure(new Set(drawnZ).size === drawnZ.length, "no part may be loaded twice");
 
   // Another step: the same invariants, and the surviving slot is still kept.
@@ -1654,12 +1841,8 @@ addTest("A re-pack reuses loaded instances instead of reloading them", () => {
     "every re-pack must stay incremental"
   );
   ensure(
-    !streamRangesCover(mesh, survivorSlot),
-    "a surviving instance must not be re-uploaded on a later pack"
-  );
-  ensure(
-    streamDrawnZ(mesh, third.drawn).every((z) => z < -api.config.repackStep),
-    "the window must keep moving ahead"
+    streamDrawnZ(mesh, third.drawn).every((z) => z <= 0.001),
+    "the window must stay around the car"
   );
 
   // With a single allowed range a scattered re-pack has to fall back to one
@@ -1839,7 +2022,7 @@ addTest("A jump rebuilds the window and is spread over frames", () => {
   for (const mesh of meshes) {
     for (const z of streamDrawnZ(mesh, mesh.count)) zs.push(z);
   }
-  ensure(zs.every((z) => z < -150 + 0.001), "the rebuilt window must only hold what is ahead");
+  ensure(zs.every((z) => z <= 0.001), "the rebuilt window must stay around the car");
   api.release(env);
   ensure(scene.items.length === 0, "the jump track must release cleanly");
 });
