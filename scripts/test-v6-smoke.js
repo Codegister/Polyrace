@@ -422,6 +422,18 @@ function distFile(relativePath) {
     must(main.includes("keyframeStep"), "replay keyframe buffer is missing");
     must(main.includes("PolyTrackTrack.register"), "track stream hook is missing");
     must(main.includes("PolyTrackTrack.release"), "track stream release hook is missing");
+    must(
+      main.includes("clear(){window.PolyTrackTrack&&window.PolyTrackTrack.release("),
+      "the track stream release must run on a full track clear"
+    );
+    must(
+      main.includes("window.PolyTrackTrack&&window.PolyTrackTrack.removeMesh&&window.PolyTrackTrack.removeMesh("),
+      "the incremental track mesh removal hook is missing"
+    );
+    must(
+      !main.includes("refreshMeshes(){window.PolyTrackTrack&&window.PolyTrackTrack.release("),
+      "refreshMeshes must not release unchanged track groups"
+    );
         must(
       main.includes("ghostStateBytes"),
       "replay diagnostic helper is missing"

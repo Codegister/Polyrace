@@ -186,7 +186,7 @@
         <script defer="defer" src="./perf.js"></script>
         <!-- Track streaming: must load before main.bundle.js, which calls into
              it while building the track meshes. -->
-        <script defer="defer" src="./track-stream.js?v=4"></script>
+        <script defer="defer" src="./track-stream.js?v=5"></script>
         <!-- Opt-in real-device A/B harness (?perfab=1): frame times, dropped
              frames and WebGL counts; inert otherwise. Must load before any
              bundle creates a WebGL context. -->
@@ -207,7 +207,7 @@
              their paint canvases after upload. Inert on other devices. -->
         <script defer="defer" src="./car-memory.js?v=6"></script>
         <!-- The 0.6.3 game. -->
-        <script defer="defer" src="./main.bundle.js?v=0.7.53-frame-cap"></script>
+        <script defer="defer" src="./main.bundle.js?v=0.7.54-track-refresh"></script>
     </head>
     <body>
         <canvas id="screen"></canvas>

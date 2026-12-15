@@ -1281,6 +1281,18 @@ addTest("Track streaming hooks are installed in the game bundle", () => {
     bundle.includes("window.PolyTrackTrack&&window.PolyTrackTrack.release"),
     "the release hook must be optional so the unmodified game still runs"
   );
+  ensure(
+    bundle.includes("window.PolyTrackTrack&&window.PolyTrackTrack.removeMesh&&window.PolyTrackTrack.removeMesh("),
+    "refreshMeshes must drop only the mesh group it rebuilds"
+  );
+  ensure(
+    bundle.includes("clear(){window.PolyTrackTrack&&window.PolyTrackTrack.release("),
+    "a full track clear must release the streamer state"
+  );
+  ensure(
+    !bundle.includes("refreshMeshes(){window.PolyTrackTrack&&window.PolyTrackTrack.release("),
+    "refreshMeshes must not release unchanged track groups"
+  );
 });
 
 addTest("Track streaming covers solo and multiplayer races", () => {
@@ -1647,7 +1659,7 @@ addTest("Track streaming loads only the track ahead of the car", () => {
   const f = streamFixture();
   const api = f.api;
   ensure(api && typeof api.register === "function", "track-stream.js must expose the API");
-  ensure(api.version === 3, `API version: ${api.version}`);
+  ensure(api.version === 4, `API version: ${api.version}`);
   ensure(api.config.radius > 0, "a near bubble is required");
   ensure(
     api.config.farRadius >= api.config.radius,
@@ -1816,6 +1828,66 @@ addTest("Track streaming loads only the track ahead of the car", () => {
   ensure(small.drawn === 40 && smallMesh.count === 40, "small tracks keep every instance");
   ensure(smallScene.items.length === 1, "small tracks keep the game mesh");
   api.release(smallEnv);
+});
+
+addTest("A track mesh rebuild keeps the unchanged track groups", () => {
+  const f = streamFixture();
+  const api = f.api;
+  api.config.minInstances = 10;
+  api.config.minSpan = 10;
+  const scene = f.makeScene();
+  const env = { scene };
+  const roadParts = f.lineParts(40, 5);
+  const wallParts = f.lineParts(12, 5, 6);
+  const roadMesh = new f.FakeMesh(roadParts.length);
+  const roadShadow = new f.FakeMesh(roadParts.length);
+  const wallMesh = new f.FakeMesh(wallParts.length);
+  ensure(api.register(env, roadMesh, roadShadow, roadParts) === true, "the first group must register");
+  ensure(api.register(env, wallMesh, null, wallParts) === true, "the second group must register");
+  api.finalize(env);
+  ensure(scene.items.length === 3, "all three meshes must start in the scene");
+
+  // The editor rebuilds only the part type it changed. The game calls
+  // removeMesh for that mesh before it disposes it.
+  ensure(api.removeMesh(env, roadMesh) === true, "the rebuilt group must be removable");
+  ensure(api.removeMesh(env, roadShadow) === false, "the shadow must leave with its base mesh");
+  ensure(
+    !scene.items.includes(roadMesh) && !scene.items.includes(roadShadow),
+    "the rebuilt group must leave the scene"
+  );
+  ensure(scene.items.includes(wallMesh), "an unchanged group must stay in the scene");
+  let state = api.stats(env);
+  ensure(state.groups === 1, `groups after removal: ${state.groups}`);
+  ensure(state.instances === wallParts.length, `instances after removal: ${state.instances}`);
+  ensure(
+    state.drawn === wallParts.length && wallMesh.count === wallParts.length,
+    "the unchanged group must stay fully drawn"
+  );
+
+  const editedParts = roadParts.concat([f.partAt(0, 0, -200)]);
+  const editedMesh = new f.FakeMesh(editedParts.length);
+  ensure(api.register(env, editedMesh, null, editedParts) === true, "the rebuilt group must register");
+  state = api.stats(env);
+  ensure(state.groups === 2, `groups after rebuild: ${state.groups}`);
+  ensure(
+    state.instances === wallParts.length + editedParts.length,
+    `instances after rebuild: ${state.instances}`
+  );
+  ensure(state.drawn === state.instances, "both groups must be fully drawn");
+  ensure(
+    scene.items.includes(wallMesh) && scene.items.includes(editedMesh),
+    "both groups must be in the scene after the rebuild"
+  );
+
+  // Removing every group forgets the scene, so a fresh track starts clean.
+  api.removeMesh(env, editedMesh);
+  api.removeMesh(env, wallMesh);
+  ensure(api.stats(env) === null, "an empty track must be forgotten");
+  const freshMesh = new f.FakeMesh(40);
+  ensure(api.register(env, freshMesh, null, f.lineParts(40, 5)) === true, "a fresh track must register");
+  api.finalize(env);
+  ensure(api.stats(env).instances === 40 && scene.items.length === 1, "the fresh track must be drawn");
+  api.release(env);
 });
 
 addTest("A steep camera keeps the road ahead loaded", () => {

@@ -52,7 +52,23 @@ const TRACK_FROM =
   'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);if((0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=r){const n=new M.t(l,r);n.update(new y.Zcv(new y.Pq0(0,1,0),0),s),(0,A.gn)(this,a,"f").scene.add(n),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:n})}';
 
 const TRACK_TO =
-  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);let shadowMesh=null;if(null!=r){shadowMesh=new M.t(l,r);shadowMesh.update(new y.Zcv(new y.Pq0(0,1,0),0),s)}const streamed=!!(window.PolyTrackTrack&&window.PolyTrackTrack.register((0,A.gn)(this,a,"f"),l,shadowMesh,o));if(!streamed){(0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=shadowMesh&&((0,A.gn)(this,a,"f").scene.add(shadowMesh),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:shadowMesh}))}';
+  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);let shadowMesh=null;if(null!=r){shadowMesh=new M.t(l,r);shadowMesh.update(new y.Zcv(new y.Pq0(0,1,0),0),s)}const streamed=!!(window.PolyTrackTrack&&window.PolyTrackTrack.register((0,A.gn)(this,a,"f"),l,shadowMesh,o));streamed||(0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=shadowMesh&&(streamed||(0,A.gn)(this,a,"f").scene.add(shadowMesh),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:shadowMesh}))';
+
+// The game rebuilds only the part types and colours that changed (an editor
+// edit, a colour change). Its own mesh list still owns every mesh, streamed or
+// not, so refreshMeshes removes only those groups. The streamer must drop just
+// the rebuilt mesh's group; releasing the whole scene there removed every
+// unchanged group from the scene, so an edit left only the edited block type
+// visible. A full clear, which also disposes every mesh in the list, releases
+// the streamer state.
+const CLEAR_FROM = 'clear(){(0,A.gn)(this,l,"f").length=0';
+const CLEAR_TO =
+  'clear(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f"));(0,A.gn)(this,l,"f").length=0';
+
+const REMOVE_MESH_FROM =
+  '(e||o?.has(r)||r==t&&o?.has(x.A.Default))&&(s.dispose(),(0,A.gn)(this,a,"f").scene.remove(s),(0,A.gn)(this,p,"f").splice(n,1),--n)';
+const REMOVE_MESH_TO =
+  '(e||o?.has(r)||r==t&&o?.has(x.A.Default))&&(window.PolyTrackTrack&&window.PolyTrackTrack.removeMesh&&window.PolyTrackTrack.removeMesh((0,A.gn)(this,a,"f"),s),s.dispose(),(0,A.gn)(this,a,"f").scene.remove(s),(0,A.gn)(this,p,"f").splice(n,1),--n)';
 
 const PLAY_FROM =
   'if(!e.hasEnded){const t=(0,R.gn)(this,Xr,"f").getTime().numberOfFrames;for(let n=e.car.getTime().numberOfFrames+1;n<=t;n++){const t=e.replay?.replay.getFrame(n);if(null==t){e.hasEnded=!0,e.car.setVisible(!1);break}e.car.setCarState(t,!1)}e.car.update(n)}';
@@ -230,12 +246,8 @@ const REPLAY_CLASS =
 
 function patchMain(source) {
   source = replaceOnce(source, TRACK_FROM, TRACK_TO, "track stream mesh hook");
-  source = replaceOnce(
-    source,
-    'refreshMeshes(){const e=',
-    'refreshMeshes(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f"));const e=',
-    "track stream release hook"
-  );
+  source = replaceOnce(source, CLEAR_FROM, CLEAR_TO, "track stream release on clear");
+  source = replaceOnce(source, REMOVE_MESH_FROM, REMOVE_MESH_TO, "track stream incremental rebuild hook");
   source = replaceOnce(
     source,
     REPLAY_FROM,

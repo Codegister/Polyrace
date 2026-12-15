@@ -50,8 +50,12 @@
  * Safety:
  *   - small tracks (under MIN_INSTANCES parts, or shorter than MIN_SPAN) are
  *     left exactly as the game built them;
- *   - windowing only runs while the race HUD is mounted; the menu preview and
- *     the track-selection preview always show the whole track;
+ *   - windowing only runs while the race HUD is mounted; the menu preview, the
+ *     track-selection preview and the editor always show the whole track;
+ *   - the game rebuilds track meshes one part type/colour at a time (an editor
+ *     edit, a colour change). When it removes a mesh it calls removeMesh, so
+ *     only that group is dropped and every unchanged group stays in the scene;
+ *     release runs only when the whole track is cleared or disposed;
  *   - if the camera leaves the track's bounds (editor zoomed out, car flying
  *     off the edge) the full instance table is restored;
  *   - if the game does not publish a track, or streaming is disabled, nothing
@@ -341,6 +345,31 @@
     state.maxX = maxX;
     state.maxY = maxY;
     state.maxZ = maxZ;
+  }
+
+  function refreshEligibility(state) {
+    var span = Math.max(state.maxX - state.minX, state.maxZ - state.minZ);
+    state.eligible =
+      CONFIG.enabled &&
+      state.total >= CONFIG.minInstances &&
+      isNumber(span) &&
+      span >= CONFIG.minSpan;
+  }
+
+  // Recompute the totals after a group is added, removed or rebuilt. A
+  // windowed track has only a prefix of each group loaded; if the mesh list
+  // changes during a race, put every remaining group back to its full table so
+  // the counts stay true, and let the next update pack the window again.
+  function syncGroups(state) {
+    var wasWindowed = state.mode === "windowed";
+    computeStats(state);
+    refreshEligibility(state);
+    if (wasWindowed) {
+      restoreAll(state, "track meshes changed");
+    } else {
+      state.mode = "originals";
+    }
+    if (state.eligible) startTicker();
   }
 
   function setCount(state, group, count) {
@@ -862,6 +891,10 @@
         } else {
           finalize(state);
         }
+      } else if (state.finalized && !state.disposed) {
+        // A later rebuild registers a replaced group. Keep the totals and the
+        // eligibility in step and leave the other groups streaming.
+        syncGroups(state);
       }
       return true;
     } catch (err) {
@@ -893,12 +926,7 @@
     if (!state || state.disposed || state.finalized) return;
     state.finalized = true;
     computeStats(state);
-    var span = Math.max(state.maxX - state.minX, state.maxZ - state.minZ);
-    state.eligible =
-      CONFIG.enabled &&
-      state.total >= CONFIG.minInstances &&
-      isNumber(span) &&
-      span >= CONFIG.minSpan;
+    refreshEligibility(state);
     if (!state.eligible) {
       log("track kept whole", state.total, "instances");
       return;
@@ -911,16 +939,54 @@
     if (camera) updateState(state, camera, true);
   }
 
+  // The game disposes one rebuilt mesh (an editor edit, an environment
+  // change) and calls this before removing it from its own list. Drop the
+  // whole group: the base mesh and its shadow share one instance buffer. Every
+  // other group stays in the scene and keeps its loaded instances.
+  function removeMesh(env, mesh) {
+    var state = states.get(env);
+    if (!state || !mesh) return false;
+    var groups = state.groups;
+    var at = -1;
+    for (var i = 0; i < groups.length; i++) {
+      if (groups[i].mesh === mesh || groups[i].shadow === mesh) {
+        at = i;
+        break;
+      }
+    }
+    if (at === -1) return false;
+    var group = groups[at];
+    groups.splice(at, 1);
+    state.job = null;
+    try {
+      env.scene.remove(group.mesh);
+      if (group.shadow) env.scene.remove(group.shadow);
+    } catch (err) {
+      log("could not remove track group", err);
+    }
+    if (!groups.length) {
+      // Nothing is left to stream; forget the scene so a rebuilt group or a
+      // fresh track starts from a clean state.
+      state.disposed = true;
+      states.delete(env);
+      var stateAt = allStates.indexOf(state);
+      if (stateAt !== -1) allStates.splice(stateAt, 1);
+      return true;
+    }
+    syncGroups(state);
+    return true;
+  }
+
   function release(env) {
     var state = states.get(env);
     if (!state) return;
     state.disposed = true;
+    state.job = null;
     try {
       for (var i = 0; i < state.groups.length; i++) {
         var group = state.groups[i];
         env.scene.remove(group.mesh);
         if (group.shadow) env.scene.remove(group.shadow);
-        if (group.mesh.instanceMatrix) group.mesh.dispose();
       }
     } catch (err) {
       log("release failed", err);
@@ -991,9 +1057,10 @@
   readUrlFlags();
 
   global.PolyTrackTrack = {
-    version: 3,
+    version: 4,
     config: CONFIG,
     register: register,
+    removeMesh: removeMesh,
     release: release,
     // `spread` applies the re-pack a few groups per call (the frame ticker
     // passes true); without it the whole window is applied at once.
