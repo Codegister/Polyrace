@@ -562,6 +562,428 @@ function distFile(relativePath) {
     );
   });
 
+  await check("the realism layer is wired in before the game and ships to Pages", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes("window.PolyTrackRealism&&window.PolyTrackRealism.render?") &&
+        main.includes(
+          "window.PolyTrackRealism.render((0,i.gn)(this,S,\"f\"),(0,i.gn)(this,E,\"f\"),(0,i.gn)(this,M,\"f\"),a):(0,i.gn)(this,S,\"f\").render("
+        ),
+      "the bundle must offer each frame to window.PolyTrackRealism.render with a direct-render fallback"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./realism.js') &&
+        page.indexOf('src="./realism.js') < page.indexOf('src="./main.bundle.js'),
+      "realism.js must load before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"realism.js"'),
+      "realism.js must ship to Pages"
+    );
+    const sandbox = {};
+    vm.runInNewContext(read("realism.js"), sandbox);
+    const helpers = sandbox.__POLYTRACK_REALISM__;
+    must(helpers, "realism.js must expose __POLYTRACK_REALISM__ for tests");
+    must(
+      helpers.startRung("high") === 0 &&
+        helpers.startRung("medium") === 1 &&
+        helpers.startRung("low") === helpers.OFF_RUNG,
+      "High, Medium and Low must start at decreasing effect rungs"
+    );
+    must(
+      helpers.stepFor((1000 / 30) * 1.2, 30) === 1 &&
+        helpers.stepFor((1000 / 30) * 1.6, 30) === 2 &&
+        helpers.stepFor(1000 / 30, 30) === 0 &&
+        helpers.stepFor(1000 / 60, 60) === 0 &&
+        helpers.stepFor(1000 / 60, 30) === 0,
+      "the monitor must judge frames against the active frame target"
+    );
+    must(helpers.nextRung(0, 2) === 2, "a very slow window must take a double step");
+    must(
+      helpers.nextRung(helpers.OFF_RUNG, 2) === helpers.OFF_RUNG,
+      "the monitor must never step below the unprocessed game"
+    );
+    must(
+      helpers.resolveTargetFps({ targetFps: 30 }) === 30 &&
+        helpers.resolveTargetFps({ targetFps: 60 }) === 60 &&
+        helpers.resolveTargetFps(undefined) === 60,
+      "the frame target must follow PolyTrackFrameCap"
+    );
+    must(
+      helpers.speedFactor(0) === 0 &&
+        helpers.speedFactor(90) === 0 &&
+        helpers.speedFactor(300) === 1 &&
+        helpers.speedFactor(200) > 0.2 &&
+        helpers.speedFactor(200) < 0.8,
+      "speed effects must scale with speed and stay off at rest"
+    );
+    const half = helpers.bloomSize(2732, 2048);
+    must(
+      half.width === 1366 && half.height === 1024,
+      "bloom must run at half resolution"
+    );
+  });
+
+  await check("the arcade look layer is wired in before the game and ships to Pages", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        "(0,l.gn)(this,A,\"f\").set(t.x-s.x*o,t.y-s.y*o,t.z-s.z*o),window.PolyTrackArcade&&window.PolyTrackArcade.camera&&window.PolyTrackArcade.camera("
+      ),
+      "the chase camera must hand the finished camera to window.PolyTrackArcade.camera"
+    );
+    must(
+      main.includes("return new r.Pq0(t,.34,n).normalize()") &&
+        main.includes("new a.ZyN(16763008,8)") &&
+        main.includes("lightIntensity:8,camera:") &&
+        main.includes("new a.dth(5929144,14196848,3.8)") &&
+        main.includes("vec3 horizonColor = vec3(1.0, 0.62, 0.30);") &&
+        main.includes("e.shadow.radius=3.5") &&
+        main.includes("shadow.radius=3}"),
+      "the bundle must carry the low warm sun, warm horizon sky and soft shadow tuning"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./arcade.js') &&
+        page.indexOf('src="./arcade.js') < page.indexOf('src="./main.bundle.js'),
+      "arcade.js must load before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"arcade.js"'),
+      "arcade.js must ship to Pages"
+    );
+    const sandbox = {};
+    vm.runInNewContext(read("arcade.js"), sandbox);
+    const helpers = sandbox.__POLYTRACK_ARCADE__;
+    must(helpers, "arcade.js must expose __POLYTRACK_ARCADE__ for tests");
+    const tune = helpers.tune;
+    must(
+      tune.height < 2 && tune.distance >= 5.5 && tune.lookHeight < 1.8,
+      "the chase camera must sit lower than the game's original camera"
+    );
+    must(
+      helpers.fovAt(0) === tune.fovBase &&
+        tune.fovBase > 70 &&
+        helpers.fovAt(150) > 88 &&
+        helpers.fovAt(300) > 95 &&
+        helpers.fovAt(1000) <= 100,
+      "the field of view must be wider and stay within the shadow cascade cap"
+    );
+    const right = helpers.rollFor(12);
+    const left = helpers.rollFor(-12);
+    must(
+      right > 0.01 &&
+        left === -right &&
+        Math.abs(helpers.rollFor(500)) <= tune.rollMax,
+      "cornering must roll the camera both ways and stay slight"
+    );
+    must(
+      helpers.shakeAt(0) === 0 &&
+        helpers.shakeAt(120) === 0 &&
+        helpers.shakeAt(300) === 1 &&
+        helpers.shakeAt(260) > 0.1 &&
+        helpers.shakeAt(260) < 0.95,
+      "the top-speed shake must stay off at low speed and build up near top speed"
+    );
+    must(
+      Math.abs(helpers.wrapAngle(Math.PI * 1.5) + Math.PI * 0.5) < 1e-9 &&
+        Math.abs(helpers.wrapAngle(-Math.PI * 1.5) - Math.PI * 0.5) < 1e-9,
+      "corner roll must handle the heading wrap at +-180 degrees"
+    );
+  });
+
+  await check("the materials layer is wired in before the game and ships to Pages", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        "window.PolyTrackMaterials&&window.PolyTrackMaterials.scene&&window.PolyTrackMaterials.scene((0,i.gn)(this,E,\"f\"),a)"
+      ) &&
+        main.includes(
+          "window.PolyTrackMaterials&&window.PolyTrackMaterials.track?window.PolyTrackMaterials.track(M):new M.G_z({vertexColors:!0})"
+        ) &&
+        main.includes("registerTrack(r,e,M)") &&
+        main.includes("window.PolyTrackMaterials.carMaterial(t[ci],c)") &&
+        main.includes(
+          "window.PolyTrackMaterials.partMaterial?window.PolyTrackMaterials.partMaterial(r,e):r"
+        ),
+      "the bundle must call the materials layer for the scene, the track material, the lane variant and car materials"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./materials.js') &&
+        page.indexOf('src="./materials.js') < page.indexOf('src="./main.bundle.js'),
+      "materials.js must load before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"materials.js"'),
+      "materials.js must ship to Pages"
+    );
+    const sandbox = {};
+    vm.runInNewContext(read("materials.js"), sandbox);
+    const helpers = sandbox.__POLYTRACK_MATERIALS__;
+    must(helpers, "materials.js must expose __POLYTRACK_MATERIALS__ for tests");
+    must(
+      helpers.isLaneRoad([["Road", "Straight", {}], ["Road", "Straight", { flipX: true }]]) &&
+        helpers.isLaneRoad([["Road", "Slope"]]) &&
+        helpers.isLaneRoad([["Road", "Straight"], ["Pillar", "SurfacePillarShort"]]) &&
+        !helpers.isLaneRoad([["Road", "TurnSharp"]]) &&
+        !helpers.isLaneRoad([["Road", "IntersectionT"]]) &&
+        !helpers.isLaneRoad([["RoadWide", "StartWide"]]) &&
+        !helpers.isLaneRoad([["Blocks", "Block"]]) &&
+        !helpers.isLaneRoad([["Pillar", "SurfacePillarBottom"]]) &&
+        !helpers.isLaneRoad([]),
+      "lane paint must only go on road straights and slopes, not turns, wide roads or blocks"
+    );
+    must(
+      helpers.CUBE_SIZE <= 64 && helpers.ASPHALT_SIZE <= 128,
+      "generated textures must stay small"
+    );
+    const sun = { x: 0.5, y: 0.34, z: 0.8 };
+    const top = helpers.skyColor(0, 1, 0, sun);
+    const dusk = helpers.skyColor(0.9, 0.02, 0.4, sun);
+    const ground = helpers.skyColor(0, -1, 0, sun);
+    must(
+      top[2] > top[0] && dusk[0] > dusk[2] && ground[0] < 90,
+      "the sky cubemap must be blue at the top, warm at the horizon and dark below"
+    );
+  });
+
+  await check("the scenery layer is wired in before the game and ships to Pages", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes("window.PolyTrackScenery.group((0,A.gn)(this,a,\"f\"),e,n,o)") &&
+        main.includes("window.PolyTrackScenery.clear((0,A.gn)(this,a,\"f\"))") &&
+        main.includes("window.PolyTrackScenery.init(M,e)") &&
+        main.includes(
+          "window.PolyTrackScenery.render((0,i.gn)(this,S,\"f\"),(0,i.gn)(this,E,\"f\"),(0,i.gn)(this,M,\"f\"),a)"
+        ) &&
+        main.includes("float hazeBand = exp(-max(fPos.y, 0.0) / 90000.0)"),
+      "the bundle must call the scenery layer for each track part mesh, on clear, on material setup, on render, and carry the horizon haze"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./scenery.js') &&
+        page.indexOf('src="./materials.js') < page.indexOf('src="./scenery.js') &&
+        page.indexOf('src="./scenery.js') < page.indexOf('src="./main.bundle.js'),
+      "scenery.js must load after materials.js and before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"scenery.js"'),
+      "scenery.js must ship to Pages"
+    );
+    const sandbox = {};
+    vm.runInNewContext(read("scenery.js"), sandbox);
+    const s = sandbox.__POLYTRACK_SCENERY__;
+    must(s, "scenery.js must expose __POLYTRACK_SCENERY__ for tests");
+    must(
+      s.isStraightPiece({ minX: -6.6, maxX: 6.6, minY: 0, maxY: 0.92, minZ: -10, maxZ: 10 }) &&
+        !s.isStraightPiece({ minX: -6.6, maxX: 6.6, minY: 0, maxY: 10.9, minZ: -10, maxZ: 30 }) &&
+        !s.isStraightPiece({ minX: -6.6, maxX: 2.2, minY: 0, maxY: 0.92, minZ: -10, maxZ: 10 }) &&
+        !s.isStraightPiece({ minX: -15, maxX: 15, minY: 0, maxY: 0.92, minZ: -10, maxZ: 10 }) &&
+        !s.isStraightPiece(null),
+      "props must attach only to straight 20-unit road pieces, not slopes, asymmetric or wide pieces"
+    );
+    const flat = [0, 1, 0, 10, 1, 0, 0, 1, 10];
+    const ramp = [0, 0, 0, 10, 2, 0, 0, 4, 10];
+    must(
+      s.surfaceAt(flat, 1, 1) === 1 &&
+        s.surfaceAt(flat, 20, 20) === null &&
+        Math.abs(s.surfaceAt(ramp, 5, 5) - 3) < 1e-9,
+      "the road height sampler must return the up-facing road top and null off the piece"
+    );
+    must(
+      s.hashInts(1, 2, 3, 4) === s.hashInts(1, 2, 3, 4) &&
+        s.hashInts(1, 2, 3, 4) !== s.hashInts(1, 2, 3, 5),
+      "prop layout hashes must be repeatable"
+    );
+    must(
+      s.normaliseQuality("low") === "low" &&
+        s.normaliseQuality("off") === "off" &&
+        s.normaliseQuality("ultra") === null &&
+        s.THREE_KEYS.InstancedMesh === "ZLX",
+      "quality values must be high, low or off, and the instance class key must stay ZLX"
+    );
+    must(
+      !read("materials.js").includes("__dbgScene"),
+      "no debug leftovers in materials.js"
+    );
+  });
+
+  await check("the speed effects layer is wired in before the game and ships to Pages", () => {
+    const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
+    must(
+      main.includes(
+        "window.PolyTrackSpeedFx.frame((0,i.gn)(this,S,\"f\"),(0,i.gn)(this,E,\"f\"),(0,i.gn)(this,M,\"f\"),a)"
+      ) &&
+        main.includes("window.PolyTrackSpeedFx.brakeMaterial(e,this)") &&
+        main.includes("window.PolyTrackSpeedFx.car(this,(0,l.gn)(this,te,\"f\"),e)"),
+      "the bundle must call the speed effects layer for the frame, the brake light material and the car update"
+    );
+    const page = read("index.html");
+    must(
+      page.includes('src="./speedfx.js') &&
+        page.indexOf('src="./scenery.js') < page.indexOf('src="./speedfx.js') &&
+        page.indexOf('src="./speedfx.js') < page.indexOf('src="./main.bundle.js'),
+      "speedfx.js must load after scenery.js and before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"speedfx.js"'),
+      "speedfx.js must ship to Pages"
+    );
+    const sandbox = {};
+    vm.runInNewContext(read("speedfx.js"), sandbox);
+    const fx = sandbox.__POLYTRACK_SPEEDFX__;
+    must(fx, "speedfx.js must expose __POLYTRACK_SPEEDFX__ for tests");
+    must(
+      fx.qualityFor({ enabled: true, level: "high", rung: 0 }, null) === "high" &&
+        fx.qualityFor({ enabled: true, level: "high", rung: 2 }, null) === "medium" &&
+        fx.qualityFor({ enabled: true, level: "high", rung: 4 }, null) === "low" &&
+        fx.qualityFor({ enabled: true, level: "low", rung: 5 }, null) === "low" &&
+        fx.qualityFor({ enabled: false, level: "high", rung: 0 }, null) === "low" &&
+        fx.qualityFor({ enabled: true, level: "high", rung: 0 }, "low") === "low" &&
+        fx.qualityFor(null, null) === "high",
+      "speed effects must follow Realism: High full, auto step-down Medium, Low or off scaled down"
+    );
+    const hiBrake = fx.brakeProfile("high");
+    const loBrake = fx.brakeProfile("low");
+    must(
+      hiBrake.boost > loBrake.boost &&
+        loBrake.boost > 1 &&
+        hiBrake.tail > loBrake.tail &&
+        fx.brakeProfile("off").boost === 0,
+      "brake lights must glow brighter while braking at every quality and scale down on Low"
+    );
+    const hiCam = fx.cameraFor("high");
+    const loCam = fx.cameraFor("low");
+    must(
+      hiCam.fov === 1 &&
+        loCam.fov < hiCam.fov &&
+        loCam.roll < hiCam.roll &&
+        loCam.shake < hiCam.shake &&
+        fx.cameraFor("off").fov === 1,
+      "the camera rig must scale down on Low and stay untouched when the layer is off"
+    );
+    must(
+      fx.sparkCount(50, "high") === 0 &&
+        fx.sparkCount(900, "high") > 0 &&
+        fx.sparkCount(900, "medium") > 0 &&
+        fx.sparkCount(900, "low") === 0 &&
+        fx.dustWeight(80, "high") > fx.dustWeight(80, "medium") &&
+        fx.dustWeight(80, "low") === 0,
+      "sparks need a hard contact, dust needs speed, and both scale down on Low"
+    );
+    must(
+      read("speedfx.js").includes("cars: { active: carCount, speeds: carSpeeds },"),
+      "the speed effects stats must report recently updated cars (player, ghost, opponents)"
+    );
+    must(
+      fx.THREE_KEYS.InstancedMesh === "ZLX" && fx.THREE_KEYS.MeshBasicMaterial === "V9B",
+      "the speed effects layer must use the bundle's instanced mesh and basic material classes"
+    );
+    const arcSandbox = {};
+    vm.runInNewContext(read("arcade.js"), arcSandbox);
+    const arcHelpers = arcSandbox.__POLYTRACK_ARCADE__;
+    must(
+      arcHelpers.fovAt(300, { fov: 0.45 }) < arcHelpers.fovAt(300, { fov: 1 }) &&
+        Math.abs(arcHelpers.fovAt(300, { fov: 1 }) - arcHelpers.fovAt(300)) < 1e-9,
+      "the chase camera field of view must shrink on Low quality and stay the same with no scale"
+    );
+    must(
+      read("scenery.js").includes("function onRoad(") &&
+        read("scenery.js").includes("function groundAt(") &&
+        read("scenery.js").includes("function hasRoadIndex("),
+      "scenery.js must expose the road test used for off-track dust"
+    );
+  });
+
+  await check("the arcade look layer restyles the HUD and menus, tunes the grade and toggles with F", () => {
+    const page = read("index.html");
+    must(
+      page.includes('src="./arcadehud.js') &&
+        page.indexOf('src="./realism.js') < page.indexOf('src="./arcadehud.js') &&
+        page.indexOf('src="./arcadehud.js') < page.indexOf('src="./main.bundle.js'),
+      "arcadehud.js must load after realism.js and before the game"
+    );
+    must(
+      read("scripts/build-site.js").includes('"arcadehud.js"'),
+      "arcadehud.js must ship to Pages"
+    );
+    const source = read("arcadehud.js");
+    const sandbox = {};
+    vm.runInNewContext(source, sandbox);
+    const hud = sandbox.__POLYTRACK_ARCADEHUD__;
+    must(hud, "arcadehud.js must expose __POLYTRACK_ARCADEHUD__ for tests");
+    must(
+      hud.KEY_CODE === "KeyF" && hud.CSS_SCOPE === "polyrace-arcade-look",
+      "F must toggle the look through one stylesheet class"
+    );
+    must(
+      hud.readInitial("", null) === true &&
+        hud.readInitial("?look=off", null) === false &&
+        hud.readInitial("?look=on", "off") === true &&
+        hud.readInitial("", "off") === false,
+      "the look must start on by default, honour ?look=off and remember the saved choice"
+    );
+    const counts = hud.parseCounts("2/3");
+    must(
+      counts && counts.passed === 2 && counts.total === 3 && Math.abs(counts.ratio - 2 / 3) < 1e-9,
+      "the checkpoint readout must parse the game's passed/total counter"
+    );
+    must(
+      hud.parseCounts("-") === null &&
+        hud.parsePosition("2nd") === 2 &&
+        hud.positionText(2, 8) === "2/8" &&
+        hud.positionText(0, 0) === "1/1" &&
+        hud.positionText(9, 8) === "1/1",
+      "the position readout must read ranks and fall back to solo 1/1"
+    );
+    must(
+      source.includes('"html." + CSS_SCOPE + " .game-ui > .speedometer-ui,') &&
+        source.includes('"html." + CSS_SCOPE + " .arcade-chip') &&
+        source.includes('"html." + CSS_SCOPE + " .menu-ui .button-image') &&
+        source.includes(".arcade-hud") &&
+        source.includes("arcade-kmh") &&
+        source.includes("arcade-pos") &&
+        source.includes("arcade-cp") &&
+        source.includes("main-buttons-container") &&
+        source.includes("event.code !== KEY_CODE"),
+      "the stylesheet must be scoped, restyle HUD and menus and bind the compare key"
+    );
+    must(
+      source.includes("PolyTrackRealism.setLook") &&
+        source.includes('setLook(on ? "arcade" : "legacy")'),
+      "the compare key must switch the tuned realism look together with the HUD"
+    );
+
+    const realSandbox = {};
+    vm.runInNewContext(read("realism.js"), realSandbox);
+    const helpers = realSandbox.__POLYTRACK_REALISM__;
+    const arcadeLook = helpers.LOOKS.arcade;
+    const legacyLook = helpers.LOOKS.legacy;
+    must(
+      arcadeLook.exposure < legacyLook.exposure &&
+        arcadeLook.contrast > legacyLook.contrast &&
+        arcadeLook.saturation > legacyLook.saturation &&
+        arcadeLook.bloomThreshold > legacyLook.bloomThreshold &&
+        arcadeLook.bloomGain < legacyLook.bloomGain &&
+        legacyLook.exposure === 1 &&
+        legacyLook.bloomThreshold === 0.76 &&
+        legacyLook.vignette === 1,
+      "the tuned look must lower exposure, deepen contrast, tighten bloom and keep the old grade as legacy"
+    );
+    const realSource = read("realism.js");
+    must(
+      realSource.includes("uniform float uExposure") &&
+        realSource.includes("c = clamp(c * uExposure, 0.0, 1.0);") &&
+        realSource.includes("c = mix(c, curved, uContrast);") &&
+        realSource.includes("c = mix(vec3(luma), c, uSaturation);") &&
+        realSource.includes("cfg.bloomStrength * tune.bloomGain") &&
+        realSource.includes("setLook: setLook"),
+      "the composite shader must apply exposure, contrast and saturation, and bloom must follow the look"
+    );
+  });
+
   await check("iPad caps the game loop at 30 fps by default without changing quality", () => {
     const main = fs.readFileSync(distFile("main.bundle.js"), "utf8");
     must(

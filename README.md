@@ -66,6 +66,58 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
   car is rebuilt. The pool keeps at most one unused texture and frees every
   other one, so the garage's 16 pattern previews cannot fill it the way the old
   unbounded cache did.
+* **Realism graphics layer.** `realism.js` adds an arcade look through one
+  render hook in the bundle: the scene is drawn into one multisampled RGBA8
+  target, a half-resolution bright pass and separable blur build the bloom,
+  and one composite shader adds colour grade, vignette, radial motion blur and
+  coloured speed lines that scale with the speedometer. No floating point
+  targets, no screen-space reflection, no ray tracing. The Realism setting
+  (High, Medium, Low) lives in Settings → Graphics and in localStorage; the
+  frame-time monitor walks the effect ladder down when a 1.2 s window misses
+  the frame target (30 fps iPad default, 60 fps with `?fps=60`) and stops at
+  the unprocessed game, which is the iPad baseline. See “Realism graphics
+  layer” below.
+* **Arcade look stage 2.** `arcade.js` re-poses the chase camera from one hook
+  in the bundle: lower, a wider field of view that opens with speed, a slight
+  roll into corners and a subtle shake near top speed. `main.bundle.js` also
+  lowers the sun to about 19.5°, warms the sun, sky and clouds and widens the
+  shadow filter radius for longer, softer shadows. See “Arcade look” below.
+* **Materials and lighting stage 3.** `materials.js` adds a generated 48 px sky
+  cubemap (scene environment, so car paint, glass, chrome rims and the road
+  reflect the sky as the view turns), clear-coat car paint, separate glass,
+  chrome, rubber, trim and lamp materials, and a small generated 64 px asphalt
+  texture with a dashed centre line on road straights and slopes. The road keeps
+  the cheap Lambert material and adds one cube lookup for its glossy sheen; the
+  game's skid marks are unchanged and now sit on the glossier road. Four small
+  hooks in `main.bundle.js`, `?mats=off` turns it off. See “Materials and
+  lighting” below.
+* **Track dressing stage 4.** `scenery.js` dresses each track from its own
+  part data: coloured kerbs, sponsor boards on the barrier top, tyre walls,
+  marshal posts, grandstands and floodlights on the straights; trees on the
+  terrain and a city skyline on the horizon; distance fog and a warm horizon
+  haze band in the sky dome. Props attach only to track parts and repeat
+  through `InstancedMesh` (at most 11 draw calls on High, 3 on Low, 0 on Off).
+  Settings → Graphics → Track dressing (High, Low, Off) or `/?scenery=low` /
+  `/?scenery=off`. See “Track dressing” below.
+* **Speed effects stage 5.** `speedfx.js` makes speed feel fast: it scales the
+  stage 2 camera rig and the motion blur / speed lines with quality, throws
+  dust from off-track wheels and sparks from hard contacts, and makes the rear
+  lights glow dimly and the brake lights glow brighter while braking. Quality
+  follows the Realism setting (High / Medium / Low) and its automatic
+  step-down; Low turns particles and post effects off and scales the camera
+  rig down. Hooks are read-only: physics and controls are not touched. Dust
+  and sparks use two small instanced meshes (at most 2 draw calls, only while
+  particles are alive). `/?speed=off` turns the layer off. See “Speed effects”
+  below.
+* **Arcade look polish stage 6.** `arcadehud.js` restyles the in-race HUD and
+  the menus to a clean arcade style (one scoped stylesheet, ink-dark panels,
+  hot amber and orange accents, a bold POS / checkpoint readout and a bold
+  speed readout, a slimmer timer and slanted menu tiles with an orange Play
+  tile). It also switches the tuned colour grade, bloom and exposure in
+  `realism.js` together with the HUD, and binds the **F** key to toggle the
+  whole new look on and off for a quick A/B compare (`/?look=off` starts with
+  it off; the choice is saved). Nothing in gameplay, controls, editor or
+  multiplayer is changed. See “Arcade look polish” below.
 * **Compressed track cache.** When a car is created, the game sends the whole
   track to the physics worker as a deflate-compressed string. The old code built
   that string again for every car, so each start reset compressed the track
@@ -82,6 +134,12 @@ This checkout is wired up as a self‑contained, hostable mirror of the game:
 | `track-stream.js` | Streams track geometry ahead of the car, loading each part once. |
 | `perf-ab.js` | Opt-in (`?perfab=1`) real-device A/B harness: frame time, dropped frames, WebGL counts. |
 | `replay-diag.js` | Opt-in (`?replaydiag=1`) ghost replay diagnostic: keyframes kept, retained bytes, states applied per frame. |
+| `realism.js` | Realism post-processing layer: half-res bloom, colour grade, vignette, speed motion blur and speed lines, with a frame-time monitor and a Settings → Graphics → Realism row. |
+| `arcade.js` | Arcade chase camera rig: lower camera, wider field of view with speed, roll into corners and subtle top-speed shake. |
+| `materials.js` | Materials layer: generated sky cubemap reflections, clear-coat car paint, glass, chrome, rubber and trim materials, glossy track material with generated asphalt texture and painted lane lines. |
+| `scenery.js` | Scenery layer: instanced kerbs, sponsor boards, tyre walls, marshal posts, grandstands, floodlights, trees and horizon skyline, plus distance fog and sky horizon haze, with a Low-quality mode. |
+| `speedfx.js` | Speed effects layer: off-track dust and contact spark particles, brighter brake and rear lights, and quality scaling of the chase camera rig and speed effects. |
+| `arcadehud.js` | Arcade look stage 6: scoped HUD and menu stylesheet, the POS / checkpoint / speed readout, the tuned grade / bloom / exposure selection in `realism.js`, and the F compare key. |
 | `scripts/build-site.js` | Assembles the clean deployable site in `dist/`. |
 | `multiplayer/` | Live multiplayer: invite-code rooms, presence, state streaming (see `MULTIPLAYER.md`). |
 | `worker/index.js` | Worker fetch handler that serves `dist/` via the `ASSETS` binding. |
@@ -304,6 +362,466 @@ entry per second (`simMs`, `applied`, `perFrame`, `savedTimes`).
 The byte figures are an estimate of retained replay data (numbers/booleans 8,
 strings 2 per character, 8 per property), because iOS Safari has no heap API;
 both figures use the same per-state model, so the ratio is the comparable part.
+
+---
+
+## Realism graphics layer
+
+`realism.js` gives Polyrace a cheap arcade-racer look without touching gameplay,
+the editor or multiplayer. `main.bundle.js` has one extra hook: its render
+wrapper offers each frame to `window.PolyTrackRealism.render(renderer, scene,
+camera, three)` and falls back to `renderer.render(scene, camera)` when the
+script is missing, switched off, at its lowest rung or broken. Track preview
+renderers (canvases without `id="screen"`) always render directly.
+
+Each frame with effects on:
+
+1. the game's scene is rendered into one RGBA8 target (multisampled: 4×, or 2×
+   above 3 MP of drawing buffer so a full-size iPad does not spend ~200 MB on
+   renderbuffers);
+2. a four-tap bright pass pulls out sun, specular highlights and tail lights
+   at **half resolution**, a separable 9-tap Gaussian blurs them there with a
+   second, wider iteration at High;
+3. one composite pass draws to the screen: radial motion blur toward the
+   vanishing point (edges only, to keep the car sharp), coloured speed lines,
+   a saturated blue/orange grade with more contrast, the bloom and a vignette.
+
+Speed effects come from the game's own speedometer DOM, so they fade in above
+about 100 km/h and reach full strength at 300 km/h (or the mph equivalent).
+Nothing is screen-space reflected or ray traced, and no floating point render
+target is used.
+
+### Realism setting (High / Medium / Low)
+
+`Settings → Graphics → Realism` adds one row (High, Medium, Low) after Shadows.
+Like the game's own rows, a click is staged and applied with **Apply**;
+**Cancel** discards it and **Reset** puts it back to High. The choice is saved
+in `localStorage` as `polyrace_realism` and applies without a reload.
+
+| Level | Start of the effect ladder |
+| --- | --- |
+| High | two bloom blur passes, 4× multisampling (2× above 3 MP), motion blur, speed lines, grade, vignette |
+| Medium | one bloom blur pass, 2× multisampling, motion blur, speed lines, grade, vignette |
+| Low | effects off — the game renders straight to the screen, the safe fallback |
+
+### Frame-time monitor
+
+The layer times every rendered frame against the current frame target: the
+`PolyTrackFrameCap` target on iPad (30 fps by default, 60 fps with `?fps=60`),
+60 fps elsewhere. When a 1.2 s window averages more than 10% over the target
+the effects step one rung down; more than 45% over steps two. Stalls over
+100 ms, hidden tabs and the first 2.5 s are ignored, a step costs a 0.5 s
+settle and at most one step is taken per second.
+
+The ladder is: `full` → `reduced` → `no-motion-blur` → `speed-lines` →
+`grade-only` → `off`. `off` is the untouched game, so the monitor can never
+cost more than the iPad baseline; step-down is one-way for the session, and
+picking the level again in Settings (or `PolyTrackRealism.setLevel(...)`) resets
+the ladder to try again.
+
+### Turning effects on or off
+
+| How | Effect |
+| --- | --- |
+| Settings → Graphics → Realism → Low | safe fallback (no post effects); saved |
+| `/?realism=off` | disables the layer for this page load |
+| `/?realism=high`, `?realism=medium`, `?realism=low` | starts at that level for this page load |
+| `PolyTrackRealism.setLevel("low")` / `.disable()` / `.enable()` | same controls from the console |
+| `PolyTrackRealism.stats()` | level, current rung, target fps, average frame time, speed, auto-step count |
+| `PolyTrackRealism.config` | live look constants (bloom threshold/strength/radius, motion blur, grade, vignette, speed scale) |
+
+---
+
+## Arcade look: chase camera, low sun and warm sky
+
+Stage 2 of the arcade look has two parts: a chase camera rig (`arcade.js`) and
+static lighting, shadow and sky tuning in `main.bundle.js`.
+
+### Chase camera rig (`arcade.js`)
+
+`main.bundle.js` ends the game's own chase camera update with one call to
+`window.PolyTrackArcade.camera(...)`. When `arcade.js` is missing, switched off
+or throws, the game's chase camera stays exactly as it was. Only the chase
+camera calls the hook; the cockpit camera, menu cameras, the editor camera and
+track previews are unchanged, and the car, physics, input, HUD and
+multiplayer are not touched. Each rendered frame the rig:
+
+- **lowers the camera**: 1.05 units above the car instead of 2, aiming at 1.45
+  instead of 1.8, so the car sits lower in the frame and the horizon gets more
+  room;
+- **widens the field of view**: 75° at rest (was 70°) opening faster to a 100°
+  cap at top speed (same cap as the game's 70→100 ramp, which its shadow
+  cascades assume);
+- **rolls into corners**: up to about 4° (`rollMax` 0.07 rad), driven by the
+  cornering force (speed × how fast the direction of travel turns) and
+  smoothed; no roll when the car is slow, stopped or reset;
+- **shakes subtly near top speed**: a small position and roll wobble that
+  starts at 72% of 300 km/h (about 216 km/h) and is full at 300 km/h.
+
+The cost is a few dozen floating point operations per frame and no extra draw
+calls.
+
+### Low sun, warm sky, long soft shadows
+
+- **low sun**: elevation is about 19.5° (was 38°, `y` .34 instead of .78). One
+  function feeds the sun light, the sky sun and the track's baked light, so
+  they agree; the editor's sun position setting (azimuth) still works;
+- **strong warm light**: sun `0xFFC880` at 8.0 (was white at 4.7), for both
+  the plain and the cascaded shadow lights; ambient hemisphere light 3.8 with
+  a cool blue sky colour and a warm ground bounce for higher contrast;
+- **warm horizon sky**: golden horizon, a pale peach mid band and a blue
+  zenith (no muddy purple zone in between), a warm glow around the sun, a
+  warm sun disc, warm cloud light, thinner cloud cover and a warm fog tint;
+- **long soft shadows**: the low sun makes every shadow longer; the shadow
+  filter radius is wider (3 on the plain shadow map, 3.5 on the cascades) with
+  the same PCF sample count, and shadow strength rises to 0.72. Shadow quality
+  is still the game's own Shadows setting.
+
+| How | Effect |
+| --- | --- |
+| `/?arcade=off` | starts with the chase camera rig off for this page load |
+| `PolyTrackArcade.disable()` / `.enable()` | switch the camera rig from the console |
+| `PolyTrackArcade.stats()` | frames, field of view, roll and shake of the last frame |
+| `PolyTrackArcade.config` | live camera constants (distance, height, FOV, roll, shake) |
+
+The lighting and sky tuning is static and adds no draw calls; Realism → Low
+still turns off the post-processing path only (the camera rig and lighting
+stay).
+
+## Materials and lighting: glossy cars and asphalt
+
+Stage 3 gives the arcade look its surface finish with one extra script,
+`materials.js`. It runs before the game and is called from four small hooks in
+`main.bundle.js`; when the script is missing, switched off (`/?mats=off`) or
+throws, every hook falls back to the game's own material, so gameplay, the
+editor and multiplayer are not touched.
+
+- **Sky cubemap reflections.** The script paints six 48 px faces in code from
+  the same sunset palette as the stage 2 sky (blue zenith, warm horizon, sun
+  glow, dark ground) and gives the cube to the scene as `environment` (one
+  prefiltered map, built once by the renderer) and to the track material as a
+  direct cube lookup. There is no image file; the cost is 6 × 48² pixels once.
+- **Car paint.** The `Main` car material becomes a `MeshPhysicalMaterial` with
+  a clear-coat layer (clearcoat 1, clearcoat roughness 0.05, roughness 0.34,
+  metalness 0.12): a crisp sky reflection over the base paint that slides as
+  the car turns. Paint patterns, garage style colours and the brake-light logic
+  keep working because the material keeps its name and maps.
+- **Glass, chrome, tyres, trim, lamps.** The cabin glass (`AirIntake`, now dark
+  and mirror-smooth, roughness 0.05, metalness 0.85), the chrome rims (`Rim`,
+  metalness 1, roughness 0.18), rough rubber (`Tire`, roughness 0.94,
+  metalness 0), satin metal trim (`Metal`, metalness 0.72, roughness 0.4) and a
+  glossy brake-light lens (`BrakeLight`, the game still drives its emissive
+  colour) each get their own roughness and highlight response.
+- **Asphalt.** The shared track material stays a Lambert material (cheap) and
+  gets the sky cubemap as its environment map with additive `reflectivity`
+  0.11: one cube sample per pixel, a soft wet-look sheen that brightens toward
+  the horizon and follows the camera. A generated 64 px tiling asphalt texture
+  (value-noise blotches and grit, one 2D lookup) adds grain to top faces only;
+  road straights, slopes, start, finish and checkpoint parts also get a worn
+  dashed centre line along their local Z axis (`uLane` uniform, no extra
+  program). Turns, junctions, wide roads, blocks and walls keep plain glossy
+  asphalt. Track parts were already built with `InstancedMesh` per part type
+  and colour; that is unchanged.
+- **Sun, ambient, shadows.** The single strong low sun, warm sky hemisphere
+  light, warm sky and soft PCF shadow cascades stay as tuned in stage 2. The
+  cubemap only adds a soft sky reflection term on the new materials.
+- **Skid and tyre marks.** The game's own skid trails stay as they were (dark,
+  on the glossier road).
+
+| How | Effect |
+| --- | --- |
+| `/?mats=off` | starts with the game's own materials for this page load |
+| `PolyTrackMaterials.disable()` / `.enable()` | stop or allow the layer from the console (new materials need a reload) |
+| `PolyTrackMaterials.stats()` | what was built: cube face size, texture size, car material count, track and lane material state |
+| `PolyTrackMaterials.config` | live look constants (reflection strength, lane strength, paint, glass, chrome, rubber and trim values) |
+
+Cost notes (measured in the cloud preview, software WebGL, 240 × 383 viewport,
+tutorial race at rest): `/?mats=off` ran at 14–15 fps; the stage 3 layer ran at
+13 fps; when the road briefly used a full `MeshStandardMaterial` it dropped to
+8–9 fps, so the road was moved back to Lambert + cube lookup. The costs are
+therefore about one extra 2D lookup, one cube lookup and a few lane ops per
+road pixel, one generated texture (64², ~16 KB) and one 48² cube (~55 KB) built
+once, plus the per-pixel clear-coat/standard shading on the car (small screen
+area). Sky reflections, asphalt grain and lane lines add no draw calls; the lane
+lines share the track shader (one program), and the car parts compile the
+usual three.js shader variants for their material type and maps. These are
+software renderer numbers on a shared VM, not iPad numbers.
+
+## Speed effects: camera, blur, dust and brake lights
+
+Stage 5 makes speed feel fast with one extra script, `speedfx.js`, on top of
+the stage 2 camera rig (`arcade.js`) and the stage 1 post chain (`realism.js`).
+It is called from three small hooks in `main.bundle.js`; when it is missing,
+switched off (`/?speed=off`) or throws, everything falls back to the stage 2–4
+look. Nothing in gameplay, physics, controls, the HUD, the editor, saved tracks
+or multiplayer is changed: the car hook only reads the state the physics
+worker already sent, and the frame hook only reads the scene.
+
+- **Camera.** The low chase camera, the field of view that opens with speed,
+  the roll into corners and the small top-speed shake are the stage 2 rig
+  (`arcade.js`). Stage 5 scales them with quality: the rig asks
+  `PolyTrackSpeedFx.cameraScale()` every frame (High 1 / 1 / 1, Medium 0.78 /
+  0.8 / 0.65, Low 0.45 / 0.3 / 0 for FOV ramp, roll and shake). At rest the
+  field of view stays 75° on every quality; Low opens it less at speed.
+- **Motion blur and speed lines.** Drawn by `realism.js` and already growing
+  with the speedometer. High and Medium keep them; Realism Low (and the
+  automatic step-down to `grade-only` / `off`) removes them. `speedfx.js`
+  follows the same Realism level and ladder rung, so camera, blur, lines,
+  particles and brake glow all scale down together on a slow device.
+- **Dust off the track.** Each wheel contact of the player's car is tested
+  against the road surface with the road index from `scenery.js` (a coarse
+  X/Z grid of every road part; it is built even when Track dressing is Off)
+  and against the terrain / ground height. When a wheel touches the ground or
+  a hill and is not on a road part, warm dust puffs come out of that wheel;
+  the rate and size rise with speed. Puffs drift up and sideways, grow and
+  fade (additive blending, so colour is opacity). If the scenery layer or its
+  index is missing, nothing counts as off track: dust never starts on a road.
+- **Sparks on hard contact.** The physics state already reports collision
+  impulses per frame. An impulse over 110 starts a burst of sparks (4–20,
+  scaled by impulse and by quality) from the wheels or the body, with gravity
+  and a short life. A 0.09 s cooldown stops repeated bursts.
+- **Brake and rear lights.** The game sets the brake light material's emissive
+  colour every car update (bright when braking, black otherwise). After that
+  update, `speedfx.js` sets a dim warm-red rear light glow when the car is not
+  braking, and a much brighter red-orange emissive while braking: emissive
+  intensity 3.2 on High, 2.4 on Medium, 1.35 on Low (tail glow 0.55 / 0.42 /
+  0.22). The bloom pass picks the bright brake lights up as a glow. This
+  covers the player, ghosts and other cars in multiplayer, because every car
+  registers its own brake light material.
+- **Cheap.** Particles live in two fixed pools (140 dust puffs and 120 sparks
+  on High, 80 and 64 on Medium, none on Low) drawn by two `InstancedMesh`
+  objects with a plain additive `MeshBasicMaterial` (one small 32 px puff
+  texture). The meshes are hidden when no particle is alive, so an idle scene
+  adds no draw calls; dust adds 1 draw call while puffs live, sparks 1 more
+  (2 together). The brake glow and camera scaling add no draw calls and no
+  shader programs.
+
+| Quality (follows Settings → Graphics → Realism) | Camera rig | Blur + lines | Dust / sparks | Brake glow / tail glow |
+| --- | --- | --- | --- | --- |
+| High (rung full / reduced) | full | on | 140 / 120 pool, full rate | 3.2 / 0.55 |
+| Medium (Realism Medium or auto step-down rung 2–3) | 0.78 / 0.8 / 0.65 | as Realism | 80 / 64 pool, 0.65 rate | 2.4 / 0.42 |
+| Low (Realism Low, auto step-down rung 4+, or Realism off) | 0.45 / 0.3 / 0 | off | off | 1.35 / 0.22 |
+
+| How | Effect |
+| --- | --- |
+| Settings → Graphics → Realism | High / Medium / Low scales every speed effect together; saved |
+| `/?speed=off` | switches the speed effects layer off for this page load (`/?speed=high\|medium\|low` forces a quality) |
+| `PolyTrackSpeedFx.setQuality('high' \| 'medium' \| 'low' \| 'off' \| 'auto')` | same from the console (`auto` follows Realism) |
+| `PolyTrackSpeedFx.disable()` / `.enable()` | stop or allow the layer from the console |
+| `PolyTrackSpeedFx.stats()` | quality, camera scale, player speed, brake state, brake material count and intensity, dust / sparks alive and emitted, particle draw calls, active cars (player, ghost, opponents) and their speeds |
+| `PolyTrackSpeedFx.config` | live look constants (dust rate/life/size, spark impulse/thresholds, forceQuality) |
+
+Checked in the cloud preview (software WebGL, 240 × 383): in the Summer 1
+race the car braked at 59 km/h, `playerBrake` became true and the brake
+material's emissive intensity went from 0.55 (tail) to 3.2 (High); with Low
+forced it is 0.22 / 1.35. A wall hit in the tutorial race emitted a 9-spark
+burst. In editor Test mode the car drove off the start piece onto the ground:
+`offTrack` became true, 374 dust puffs were emitted (60–79 alive, 1 extra
+draw call), and the landing produced sparks (20 more, 2 extra draw calls
+together). With Low forced the same run emitted no dust and no sparks and drew
+nothing extra. With `?speed=off` the layer reports `enabled:false`, takes no
+frames, leaves the camera scale at 1 and Realism still runs. The editor, its
+Test mode and the Multiplayer host screen loaded without errors.
+
+Frame rate at rest in the Summer 1 race with Realism forced to High (two 1.4 s
+samples, same VM): High 7.78 / 7.42 fps, Medium 8.25 / 7.38 fps, Low 8.09 /
+7.53 fps. The three are equal within the VM noise because no particle was
+alive at rest; the new layer adds no work when idle. Draw calls at rest stayed
+at 107 (the stage 4 value). These are software renderer numbers on a shared
+VM, not iPad numbers. On an iPad the extra cost is at most 2 draw calls and
+few hundred tiny instances while dust and sparks are alive, a few dozen floats
+per frame for the road test, and the brake material colour change; all of it
+scales down automatically when the Realism frame-time monitor steps down, and
+Realism → Low removes the particles and post effects. Please check the frame
+rate on the iPad in a race with crashes and off-track driving, comparing
+High with Low.
+
+---
+
+## Arcade look polish: HUD, menus, grade and the compare key
+
+Stage 6 is a polish pass over the whole look. It lives in one new script,
+`arcadehud.js`, plus the look presets in `realism.js`. No hook in
+`main.bundle.js` was added for it: the script is DOM and CSS only, so a missing
+script, `/?look=off` or the F key leaves the game and the stage 1–5 layers
+exactly as they were.
+
+- **HUD restyle.** One stylesheet, entirely scoped under
+  `html.polyrace-arcade-look`, replaces the game's colour variables (ink-dark
+  panels `#10131f`, deeper secondary `#0a0c15`, dark-orange hover and active
+  buttons) and restyles the race HUD: a slim lap timer in the centre (small
+  Record / Difference, amber Current time), a dark glass hint box with an
+  amber underline, dark touch buttons. The game's own checkpoint chip and
+  speedometer stay in the DOM and keep receiving the game's digits; the
+  stylesheet only hides their old boxes.
+- **Bold speed, position and checkpoint readout.** A small readout
+  (`.arcade-hud`, built by `arcadehud.js`, pointer-events none) shows, on the
+  same top or bottom strip the game uses for its HUD:
+  - left chip: **POS** `1/1` and **CP** `0/3` with a thin amber-to-orange
+    progress bar. POS comes from the multiplayer player list (`.self
+    .position` and the number of racers); a solo run has one racer, so it
+    shows `1/1`. CP is the game's own checkpoint counter `passed/total`.
+    PolyTrack tracks are point-to-point sprints with checkpoints, not laps, so
+    the progress readout shows checkpoint progress instead of a lap counter.
+    Editor Test mode has no checkpoints and no opponents, so the left chip is
+    hidden there (this also keeps it clear of the editor's toolbar).
+  - right chip: **SPEED** with the speed digits at 66 px, bold, white on ink,
+    a soft orange glow and the unit (`km/h` or `mph`, as the game shows it).
+  The readout copies the digits the game already writes every 120 ms (it is
+  only read, never written), follows the game's HUD Top/Bottom setting, and
+  hides when the game hides its HUD or opens the pause screen.
+- **Menus.** The same scoped stylesheet gives the main menu a dark radial
+  carbon-glass background, slanted dark tiles for Garage / Editor / Settings /
+  Multiplayer, a hot orange tile for Play (the last main button), an orange top
+  line on the button bar, and the new palette for every panel through the game's
+  own CSS variables (Settings, track list, multiplayer lobby, editor toolbar,
+  leaderboards). Layout, labels, icons and hit areas are the game's own.
+- **Grade, bloom and exposure tuned as one set.** `realism.js` now has two look
+  presets (`LOOKS.arcade` and `LOOKS.legacy`) and an exposure step inside the
+  composite shader; bloom strength is multiplied by the look's gain. The new
+  look is `arcade` by default; turning the look off with F restores `legacy`
+  exactly (the stage 1 numbers).
+
+| Constant | `legacy` (look off) | `arcade` (new look) |
+| --- | --- | --- |
+| Exposure (multiplier before the curve) | 1.0 | 0.9 |
+| S-curve contrast | 0.40 | 0.62 |
+| Saturation | 1.24 | 1.32 |
+| Highlight tint (warm push) | 0.075, 0.032, −0.028 | 0.095, 0.042, −0.044 |
+| Shadow tint (cool push) | −0.024, 0.012, 0.058 | −0.036, 0.002, 0.076 |
+| Bloom threshold / knee | 0.76 / 0.24 | 0.86 / 0.18 |
+| Bloom gain (× rung strength 0.68 / 0.62) | 1.0 | 0.78 |
+| Bloom radius | 1.0 | 1.15 |
+| Vignette | 1.0 | 1.14 |
+
+| How | Effect |
+| --- | --- |
+| **F** (any screen: race, menus, editor) | toggles the whole new look on and off: stylesheet class, readout and `realism` look switch together, a toast shows `ARCADE LOOK ON` / `OFF`, the choice is saved in `localStorage` (`polyrace_arcade_look`) |
+| `/?look=off` (or `?look=on`) | starts with the look off (or on) for one page load, without saving |
+| `PolyTrackArcadeHud.enable()` / `.disable()` / `.toggle()` / `.setEnabled(bool)` | same from the console |
+| `PolyTrackArcadeHud.stats()` | enabled, style injected, class on, realism look, exposure / bloom threshold, overlay digits and bar, key presses, toggles, last toggle source |
+| `PolyTrackRealism.setLook("arcade" \| "legacy")` | switches only the grade / bloom / exposure preset |
+| `PolyTrackRealism.stats()` | now also reports `look`, `exposure`, `contrast`, `saturation`, `bloomThreshold`, `bloomGain` |
+| `PolyTrackSpeedFx.stats().cars` | active recently updated cars and their speeds (player, ghost, opponents) |
+
+Checked in the cloud browser (software WebGL, shared VM, 432 × 580 window with
+a 311 × 417 drawing buffer unless noted):
+
+- **Toggle.** `F` on the main menu, in a race and in the editor: look `arcade`
+  with exposure 0.9 and bloom threshold 0.86 flips to `legacy` with exposure 1,
+  contrast 0.4, threshold 0.76, bloom gain 1 and back. Reloading after an `F`
+  toggle-off starts off; `/?look=off` starts off without changing the saved
+  choice. The key does not reach the game (it does not switch the input mode).
+- **Not washed out (same race frame, look on vs off, 1180 × 820, Realism High).**
+  Look on: mean luma 0.408, p95 0.890, 3.8 % of pixels clipped at 0.94 or more,
+  2.3 % at 0.04 or less, mean saturation 0.397. Look off: mean 0.477, p95 0.997,
+  8.4 % clipped, 0.4 % near black, saturation 0.358. The tuned look clips less
+  than half as many highlights, has deeper blacks and richer colour. On the
+  iPad-size tutorial frame the split is 4.6 % vs 11.0 % clipped and 2.2 % vs
+  0.4 % near black.
+- **HUD readout.** Summer 1 and the tutorial race: POS `1/1`, CP `0/3`, bar
+  `0%`, speed `0 km/h`; driving gave `70 km/h` on both the game's speedometer
+  and the readout. A fake multiplayer player list with the player 2nd of 3 read
+  `2/3` and went back to `1/1` when removed. Editor Test mode hides the left
+  chip and shows only SPEED.
+- **Frame rate per quality level, look on, Summer 1 race at rest, two 1.5 s
+  rAF samples each (VM window, canvas 311 × 417, no frame cap):** Realism High
+  9.58 / 9.77 fps, Medium 9.47 / 10.07 fps, Low 10.86 / 10.00 fps. Look off
+  (legacy, High) 8.47 / 9.95 fps. Draw calls 107 and 74,474 triangles in every
+  case (the HUD is DOM, so it adds no draw calls).
+- **iPad profile.** A second browser context with an iPad user agent, touch
+  and 1180 × 820 at pixel ratio 1 (the game's iPad path makes
+  `PolyTrackFrameCap` 30 fps, frees preview paint canvases, and enables touch
+  controls): High 1.94 / 1.99 fps, Medium 1.87 / 1.78 fps, Low 1.96 / 1.86 fps;
+  draw calls 108 in the tutorial race. At pixel ratio 2 (2360 × 1640) the
+  software renderer manages about 1.4 fps even on the menu, which says nothing
+  about an iPad. All of these are software-rendered VM numbers, not iPad
+  numbers.
+- **Ghost replay.** Summer 1 loads its ghost as before: the `Loading replay`
+  indicator reaches 100 % and hides, the ghost car is created (two brake-light
+  materials registered: player and ghost, `cars.active` 1 for the player while
+  the ghost is driven by the game's replay path, which the layer never
+  touches), no errors. The ghost ran with the new look on.
+- **Editor and multiplayer.** The editor loads with the new palette (toolbar,
+  piece palette, tools), Test mode starts a car with the readout visible and
+  the speed effects layer on; the Multiplayer Join screen and the Host lobby
+  (Game Mode, Select Track, Host) load with no errors. A networked multiplayer
+  race needs two clients and was not run here.
+
+Not done here: no real iPad was available, so every frame rate above is from
+the VM's software renderer. The software renderer is fill-rate bound, so the
+quality levels land within noise at both tested resolutions. On an iPad the
+stage 6 cost is one DOM overlay that reads a few text nodes every 120 ms, one
+extra stylesheet, and the same post chain with new constants (zero extra
+shader programs and zero draw calls). Please check on the iPad: the F key (or
+`/?look=off`) compare in a race at High / Medium / Low, the new HUD at the top
+and bottom HUD positions, the menus, a ghost run from `Watch` once a record
+exists, and a multiplayer race.
+
+---
+
+## Track dressing: kerbs, grandstands and skyline
+
+Stage 4 dresses the tracks so they read like an arcade racer, with one extra
+script, `scenery.js`. It runs before the game and is called from four small
+hooks in `main.bundle.js`; when the script is missing, switched off or throws,
+every hook falls through and the game runs exactly as before. Nothing in
+gameplay, the editor, saved tracks or multiplayer is changed: props have no
+physics, sit outside the racing surface and cast no shadows.
+
+- **Where props go.** Every prop is anchored to a road part of the track. The
+  script stores the part configuration, its template geometry and every placed
+  part matrix that the game's track mesh builder hands over (the same call that
+  builds the track's own `InstancedMesh` groups), and reads road and barrier
+  heights from the template's upward-facing triangles. Only straight, 20-unit
+  road pieces (start, finish, checkpoints, plain and wide straights) get edge
+  props; slopes, turns, junctions and blocks are left plain, so a prop never
+  lands on a curve or hangs in the wrong place.
+- **What is added.** Coloured kerbs (red and white blocks on the road edge),
+  sponsor boards on the barrier top (four generated sponsor designs from one
+  small 128 × 160 canvas), tyre walls (red and white stacks at the ends of
+  straights, both ends of the start line), marshal posts, grandstands and
+  floodlights. The last three are spaced along the track so they stay sparse.
+- **Sky and horizon.** A warm horizon haze band is added to the game's sky
+  sphere shader (fades out with height above the horizon), the distance fog is
+  pulled in to near 130 / far 1900 in the warm haze colour, 240 low-poly trees
+  are scattered on the terrain away from the track, and a ring of 84 city
+  towers stands near the edge of the hills so the skyline rises above them.
+  Towers and trees take their height from the terrain.
+- **Low draw cost.** All repeated props share one `InstancedMesh` per prop
+  type (and per sponsor design): at most 11 extra draw calls on High, 3 on Low,
+  0 on Off. All prop materials are vertex-coloured Lambert materials without
+  shadows, so they reuse the game's existing shader programs. Frustum culling
+  stays on. The whole dressing is built once per track (about 15–35 ms in the
+  cloud preview). The sky haze is part of the sky shader and adds no draw call.
+- **Low quality.** Low keeps the large landmarks (grandstands, floodlights,
+  skyline, fog and horizon haze) and skips every small prop (kerbs, sponsor
+  boards, tyre walls, marshal posts, trees). Off adds no props at all; the fog
+  and horizon haze stay because they belong to the sky, not to the props.
+
+| How | Effect |
+| --- | --- |
+| Settings → Graphics → Track dressing | High (all props), Low (skips small props), Off; saved in localStorage as `polyrace_dressing` |
+| `/?scenery=low` or `/?scenery=off` | picks a quality for one page load without saving it |
+| `PolyTrackScenery.setQuality('high' \| 'low' \| 'off')` | switches live from the console |
+| `PolyTrackScenery.stats()` | configs read, prop instances per type, visible prop draws, draw calls and triangles of the track world, terrain, trees, fog, build time |
+| `PolyTrackScenery.config` | live look constants (fog near/far, spacing, counts, prop offsets) |
+
+Cost notes (measured in the cloud preview: software WebGL, 240 × 383 viewport,
+Summer 1 race at the start line, at rest): with Track dressing **Off** the
+frame made 98 draw calls and 62,066 triangles; **Low** made 100 draw calls and
+63,194 triangles (+2 draw calls: skyline and floodlights); **High** made 107
+draw calls and 74,474 triangles (+9 draw calls, 12,408 prop triangles: kerbs,
+four sponsor boards, tyre walls, trees, floodlights and skyline). On a track
+with every prop type the High total is 11 draw calls and Low is 3. Frame rate
+in the same software-rendered VM: High 8.95–9.28 fps, Low 10.13–10.47 fps, Off
+9.94–10.59 fps (two 1.4 s samples each; an earlier High/Low/Off run on the
+same VM read 18.0 / 20.2 / 21.3 fps, so the shared VM is noisy, about ±10%).
+The software renderer is fill-rate bound and has no GPU: these are not iPad
+numbers. On iPad the extra cost is 2 draw calls in Low or 9–11 in High, about
+12,000 extra triangles, ten small Lambert draw batches and the same number of
+shader programs as the track itself (no new programs), so High should cost
+little; check it on the iPad and compare with Track dressing set to Low.
 
 ---
 

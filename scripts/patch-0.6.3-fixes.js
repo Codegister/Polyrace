@@ -4,6 +4,19 @@
  * The official 0.6.3 assets stay untouched in the repo. This script runs after
  * scripts/build-site.js and patches only the deployable copy:
  *   - track streaming hooks around the track mesh builder;
+ *   - the iPad 30 fps loop cap hook and the realism layer's render hook;
+ *   - the arcade stage 2 layer: chase camera rig hook (arcade.js), low warm
+ *     sun, warm horizon sky and longer, softer shadows;
+ *   - the materials stage 3 layer (materials.js): sky cubemap reflections,
+ *     clear-coat car paint, glass, chrome, rubber and trim, glossy asphalt
+ *     with a generated texture and painted lane lines;
+ *   - the scenery stage 4 layer (scenery.js): coloured kerbs, sponsor boards,
+ *     tyre walls, marshal posts, grandstands and floodlights on the track,
+ *     trees and a city skyline on the horizon, distance fog and a warm
+ *     horizon haze band in the sky shader;
+ *   - the speed effects stage 5 layer (speedfx.js): off-track dust, contact
+ *     sparks, brighter brake and rear lights, and quality scaling of the
+ *     chase camera rig and speed effects;
  *   - keyframe replay storage and one interpolated state per rendered frame;
  *   - ghost play that waits for a slow worker instead of ending the ghost;
  *   - keyframe sampling in the ghost worker;
@@ -52,7 +65,7 @@ const TRACK_FROM =
   'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);if((0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=r){const n=new M.t(l,r);n.update(new y.Zcv(new y.Pq0(0,1,0),0),s),(0,A.gn)(this,a,"f").scene.add(n),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:n})}';
 
 const TRACK_TO =
-  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);let shadowMesh=null;if(null!=r){shadowMesh=new M.t(l,r);shadowMesh.update(new y.Zcv(new y.Pq0(0,1,0),0),s)}const streamed=!!(window.PolyTrackTrack&&window.PolyTrackTrack.register((0,A.gn)(this,a,"f"),l,shadowMesh,o));streamed||(0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=shadowMesh&&(streamed||(0,A.gn)(this,a,"f").scene.add(shadowMesh),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:shadowMesh}))';
+  'const l=new y.ZLX(n.geometry,n.material,o.length);l.matrixAutoUpdate=!1,l.matrixWorldAutoUpdate=!1,l.frustumCulled=!1,l.castShadow=i,l.receiveShadow=!0;for(let e=0;e<o.length;++e)l.setMatrixAt(e,o[e].matrix);window.PolyTrackScenery&&window.PolyTrackScenery.group&&window.PolyTrackScenery.group((0,A.gn)(this,a,"f"),e,n,o);let shadowMesh=null;if(null!=r){shadowMesh=new M.t(l,r);shadowMesh.update(new y.Zcv(new y.Pq0(0,1,0),0),s)}const streamed=!!(window.PolyTrackTrack&&window.PolyTrackTrack.register((0,A.gn)(this,a,"f"),l,shadowMesh,o));streamed||(0,A.gn)(this,a,"f").scene.add(l),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:l}),null!=shadowMesh&&(streamed||(0,A.gn)(this,a,"f").scene.add(shadowMesh),(0,A.gn)(this,p,"f").push({trackPartId:e.configuration.id,color:t,mesh:shadowMesh}))';
 
 // The game rebuilds only the part types and colours that changed (an editor
 // edit, a colour change). Its own mesh list still owns every mesh, streamed or
@@ -63,7 +76,7 @@ const TRACK_TO =
 // the streamer state.
 const CLEAR_FROM = 'clear(){(0,A.gn)(this,l,"f").length=0';
 const CLEAR_TO =
-  'clear(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f"));(0,A.gn)(this,l,"f").length=0';
+  'clear(){window.PolyTrackTrack&&window.PolyTrackTrack.release((0,A.gn)(this,a,"f")),window.PolyTrackScenery&&window.PolyTrackScenery.clear&&window.PolyTrackScenery.clear((0,A.gn)(this,a,"f"));(0,A.gn)(this,l,"f").length=0';
 
 const REMOVE_MESH_FROM =
   '(e||o?.has(r)||r==t&&o?.has(x.A.Default))&&(s.dispose(),(0,A.gn)(this,a,"f").scene.remove(s),(0,A.gn)(this,p,"f").splice(n,1),--n)';
@@ -235,6 +248,124 @@ const FRAME_CAP_FROM =
 const FRAME_CAP_TO =
   'setAnimationLoop(e){const cap=window.PolyTrackFrameCap;if(cap&&cap.wrap)e=cap.wrap(e);(0,i.gn)(this,S,"f").setAnimationLoop(e)}';
 
+// The render wrapper's one renderer.render(scene, camera) call is the whole
+// game's render path (menus, races, editor; preview renderers included). The
+// realism layer gets first refusal on every frame and falls back to the plain
+// call whenever it is missing, off, at its lowest rung or broken. `a` is the
+// Three.js namespace already in scope in this method.
+const RENDER_FROM =
+  '(0,i.gn)(this,y,"m",G).call(this),(0,i.gn)(this,S,"f").render((0,i.gn)(this,E,"f"),(0,i.gn)(this,M,"f"))}addMaterial(e){';
+const RENDER_TO =
+  '(0,i.gn)(this,y,"m",G).call(this),window.PolyTrackMaterials&&window.PolyTrackMaterials.scene&&window.PolyTrackMaterials.scene((0,i.gn)(this,E,"f"),a),window.PolyTrackScenery&&window.PolyTrackScenery.render&&window.PolyTrackScenery.render((0,i.gn)(this,S,"f"),(0,i.gn)(this,E,"f"),(0,i.gn)(this,M,"f"),a),window.PolyTrackSpeedFx&&window.PolyTrackSpeedFx.frame&&window.PolyTrackSpeedFx.frame((0,i.gn)(this,S,"f"),(0,i.gn)(this,E,"f"),(0,i.gn)(this,M,"f"),a),window.PolyTrackRealism&&window.PolyTrackRealism.render?window.PolyTrackRealism.render((0,i.gn)(this,S,"f"),(0,i.gn)(this,E,"f"),(0,i.gn)(this,M,"f"),a):(0,i.gn)(this,S,"f").render((0,i.gn)(this,E,"f"),(0,i.gn)(this,M,"f"))}addMaterial(e){';
+
+// Stage 5 speed effects: two small read-only hooks on the car (its brake light
+// material and the end of its own update) so speedfx.js can glow the brake
+// lights, throw dust from off-track wheels and sparks from hard contacts.
+// `this` is the car; `e` in the update hook is the frame time.
+const SPEEDFX_BRAKE_FROM =
+  'else if("BrakeLight"==e.name){if(!(e instanceof c._4j))throw new Error("Brake light material must be MeshStandardMaterial");(0,l.GG)(this,ke,e,"f")}';
+const SPEEDFX_BRAKE_TO =
+  'else if("BrakeLight"==e.name){if(!(e instanceof c._4j))throw new Error("Brake light material must be MeshStandardMaterial");(0,l.GG)(this,ke,e,"f"),window.PolyTrackSpeedFx&&window.PolyTrackSpeedFx.brakeMaterial&&window.PolyTrackSpeedFx.brakeMaterial(e,this)}';
+const SPEEDFX_CAR_FROM =
+  '(0,l.gn)(this,D,"m",tt).call(this,(0,l.gn)(this,te,"f").brakeLightEnabled)}updateCameras(e){';
+const SPEEDFX_CAR_TO =
+  '(0,l.gn)(this,D,"m",tt).call(this,(0,l.gn)(this,te,"f").brakeLightEnabled),window.PolyTrackSpeedFx&&window.PolyTrackSpeedFx.car&&window.PolyTrackSpeedFx.car(this,(0,l.gn)(this,te,"f"),e)}updateCameras(e){';
+
+// Stage 3 materials: one small hook per place that creates a material.
+//
+// Cars: the game clones the car's glTF materials per mesh in one function and
+// then checks them by name ("Main", "Metal", ...). The hook swaps every clone
+// for the upgraded material (clear-coat paint, glass cabin, chrome rims, rough
+// tyres, satin trim) before those name checks run, keeping the same names so
+// paint patterns, style colours and brake lights keep working. `c` is the
+// Three namespace in scope there; the fallback is the clone itself.
+const CAR_MAT_FROM = 'for(const e of t)if("Main"==e.name){if(!(e instanceof c._4j))throw';
+const CAR_MAT_TO =
+  'for(let ci=0;ci<t.length;ci++)t[ci]=window.PolyTrackMaterials&&window.PolyTrackMaterials.carMaterial?window.PolyTrackMaterials.carMaterial(t[ci],c):t[ci];Array.isArray(e.material)||(e.material=t[0]);for(const e of t)if("Main"==e.name){if(!(e instanceof c._4j))throw';
+
+// Track: the shared track part material was a matte Lambert material. The
+// hook builds a glossy standard material instead (falls back to Lambert) and
+// registers its lane-line variant with the renderer so shadows apply to both.
+// `M` is the Three namespace and `e` the renderer wrapper in that method.
+const TRACK_MAT_FROM = 'const r=new M.G_z({vertexColors:!0});e.addMaterial(r)';
+const TRACK_MAT_TO =
+  'const r=window.PolyTrackMaterials&&window.PolyTrackMaterials.track?window.PolyTrackMaterials.track(M):new M.G_z({vertexColors:!0});e.addMaterial(r),window.PolyTrackMaterials&&window.PolyTrackMaterials.registerTrack&&window.PolyTrackMaterials.registerTrack(r,e,M),window.PolyTrackScenery&&window.PolyTrackScenery.init&&window.PolyTrackScenery.init(M,e)';
+
+// Each track part type picks its material here (`e` is the part configuration
+// with its model list). Road straights, slopes, start and finish get the lane
+// variant; turns, junctions, wide roads, blocks and walls keep the base one.
+const TRACK_PART_MESH_FROM = 'const o=vu.ec(a),c=new M.eaF(o,r);t.colors.set(n.id,c),l??(l=a)';
+const TRACK_PART_MESH_TO =
+  'const o=vu.ec(a),c=new M.eaF(o,window.PolyTrackMaterials&&window.PolyTrackMaterials.partMaterial?window.PolyTrackMaterials.partMaterial(r,e):r);t.colors.set(n.id,c),l??(l=a)';
+
+// Stage 2 arcade look: chase camera rig (arcade.js) and the lighting/sky tuning.
+//
+// Camera: the game's chase camera class (module 641) ends its update by
+// moving the camera and saving the previous target. The hook right after that
+// hands the finished camera to arcade.js, which lowers it, widens the field of
+// view with speed, rolls it into corners and adds a subtle top-speed shake.
+// With arcade.js missing or off, the game's own camera stays untouched.
+const CAMERA_FROM =
+  '(0,l.gn)(this,v,"f").updateMatrix(),(0,l.gn)(this,A,"f").set(t.x-s.x*o,t.y-s.y*o,t.z-s.z*o)}get camera(){return(0,l.gn)(this,v,"f")}}g=x,';
+const CAMERA_TO =
+  '(0,l.gn)(this,v,"f").updateMatrix(),(0,l.gn)(this,A,"f").set(t.x-s.x*o,t.y-s.y*o,t.z-s.z*o),window.PolyTrackArcade&&window.PolyTrackArcade.camera&&window.PolyTrackArcade.camera((0,l.gn)(this,v,"f"),e,t,n,i,s,(0,l.gn)(this,y,"f"))}get camera(){return(0,l.gn)(this,v,"f")}}g=x,';
+
+// Low sun: the sun position went from 38 degrees (y .78) to about 19.5 degrees
+// (y .34). One function feeds the sun light, the sky sun and the track's baked
+// light, so they all agree. Same azimuth from the track's sun setting.
+const SUN_FROM = 'return new r.Pq0(t,.78,n).normalize()';
+const SUN_TO = 'return new r.Pq0(t,.34,n).normalize()';
+
+// Stronger warm sun (0xFFC880, 8) in place of white 4.7, for both the plain
+// directional light and the cascaded shadow lights. Cooler, slightly weaker
+// ambient (cool blue sky, warm ground bounce, 3.8) gives more contrast in
+// shadows while the lit ground keeps about its old brightness.
+const SUN_LIGHT_FROM =
+  'null==(0,i.gn)(this,P,"f")&&((0,i.GG)(this,P,new a.ZyN(16777215,4.7),"f")';
+const SUN_LIGHT_TO =
+  'null==(0,i.gn)(this,P,"f")&&((0,i.GG)(this,P,new a.ZyN(16763008,8),"f")';
+const HEMI_FROM = '(0,i.gn)(this,E,"f").add(new a.dth(3891597,11714755,4.7))';
+const HEMI_TO = '(0,i.gn)(this,E,"f").add(new a.dth(5929144,14196848,3.8))';
+const CSM_LIGHT_FROM = 'lightIntensity:4.7,camera:(0,i.gn)(this,M,"f")';
+const CSM_LIGHT_TO = 'lightIntensity:8,camera:(0,i.gn)(this,M,"f")';
+
+// Softer, a little darker shadows: the renderer uses PCF shadow maps, where
+// shadow.radius spreads the same fixed tap pattern (no extra samples on iPad).
+const BASIC_SHADOW_FROM =
+  '(0,i.gn)(this,P,"f").shadow.normalBias=.03,(0,i.gn)(this,P,"f").shadow.intensity=.6}';
+const BASIC_SHADOW_TO =
+  '(0,i.gn)(this,P,"f").shadow.normalBias=.03,(0,i.gn)(this,P,"f").shadow.intensity=.72,(0,i.gn)(this,P,"f").shadow.radius=3}';
+const CSM_SHADOW_FROM = 'for(const e of s.lights)e.shadow.intensity=.6;return s';
+const CSM_SHADOW_TO =
+  'for(const e of s.lights)e.shadow.intensity=.72,e.shadow.radius=3.5,e.color.setHex(16763008);return s';
+
+// Warm haze for distance fog (was pale blue 0x9BD1FF).
+const FOG_FROM = 'fog=new a.jUj(10211839,0,b.maxViewDistance)';
+const FOG_TO = 'fog=new a.jUj(15905155,0,b.maxViewDistance)';
+
+// Sky shader: warm golden horizon (1.0, 0.62, 0.30), a pale peach mid band
+// (0.95, 0.82, 0.74) so the warm horizon blends into the blue zenith
+// (0.10, 0.40, 0.86) without a muddy purple zone, a warm glow around the sun
+// and a warm sun disc. Cloud light turns warm and the cloud cover is thinner.
+const SKY_BAND_FROM =
+  'vec3 horizonColor = vec3(255.0 / 255.0, 255.0 / 255.0, 255.0 / 255.0);\\n\\t\\t\\t\\t\\tvec3 zenithColor = vec3(5.0 / 255.0, 140.0 / 255.0, 255.0 / 255.0);\\n\\t\\t\\t\\t\\tfloat h = pow(clamp(fPos.y / 1000000.0, 0.01, 1.0), 0.2);\\n\\t\\t\\t\\t\\tvec3 skyColor = zenithColor * h + horizonColor * (1.0 - h);';
+const SKY_BAND_TO =
+  'vec3 horizonColor = vec3(1.0, 0.62, 0.30);\\n\\t\\t\\t\\t\\tvec3 midColor = vec3(0.95, 0.82, 0.74);\\n\\t\\t\\t\\t\\tvec3 zenithColor = vec3(0.10, 0.40, 0.86);\\n\\t\\t\\t\\t\\tfloat h = pow(clamp(fPos.y / 1000000.0, 0.01, 1.0), 0.35);\\n\\t\\t\\t\\t\\tvec3 skyColor = mix(horizonColor, midColor, smoothstep(0.0, 0.45, h));\\n\\t\\t\\t\\t\\tskyColor = mix(skyColor, zenithColor, smoothstep(0.35, 0.9, h));';
+const SKY_SUN_FROM =
+  'vec3 normal = normalize(-fPos);\\n\\t\\t\\t\\t\\tfloat sun = pow(max(0.0, max(0.0, dot(normal, sunPosition)) - 0.999), 4.0) * 60000000000.0;\\n\\t\\t\\t\\t\\tvec3 sunColor = vec3(20.0 * sun, 20.0 * sun, 19.0 * sun);';
+const SKY_SUN_TO =
+  'vec3 normal = normalize(-fPos);\\n\\t\\t\\t\\t\\tfloat sunAmount = max(0.0, dot(normal, sunPosition));\\n\\t\\t\\t\\t\\tskyColor += vec3(1.0, 0.45, 0.15) * pow(sunAmount, 5.0) * 0.45 * (1.0 - 0.65 * h);\\n\\t\\t\\t\\t\\tfloat sun = pow(max(0.0, sunAmount - 0.999), 4.0) * 60000000000.0;\\n\\t\\t\\t\\t\\tvec3 sunColor = vec3(20.0 * sun, 14.0 * sun, 8.0 * sun);';
+// Stage 4 scenery: a warm haze band sits on the horizon of the sky dome. The
+// band fades out with height above the horizon, so the warm horizon colour
+// glows into the lower sky and the distance fog takes the same warm tone.
+const SKY_HAZE_FROM = 'skyColor = mix(skyColor, zenithColor, smoothstep(0.35, 0.9, h));';
+const SKY_HAZE_TO =
+  'skyColor = mix(skyColor, zenithColor, smoothstep(0.35, 0.9, h));float hazeBand = exp(-max(fPos.y, 0.0) / 90000.0); skyColor = mix(skyColor, vec3(1.0, 0.82, 0.60), hazeBand * 0.35);';
+const CLOUD_LIGHT_FROM = 'cloudLight:{value:new M.Pq0(.75,.75,.75)}';
+const CLOUD_LIGHT_TO = 'cloudLight:{value:new M.Pq0(1,.86,.74)}';
+const CLOUD_DENSITY_FROM = 'cloudDensity:{value:.6}';
+const CLOUD_DENSITY_TO = 'cloudDensity:{value:.5}';
+
 const REPLAY_FROM =
   'var Kt;Kt=new WeakMap;const qt=class{constructor(){Kt.set(this,[])}push(e){if((0,R.gn)(this,Kt,"f").length>0){if(e.frames!=(0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames+1)throw new Error("Car states are not continuous")}else if(e.frames>0)throw new Error("First frame must be zero");(0,R.gn)(this,Kt,"f").push(e)}getFrame(e){return e>=0&&e<(0,R.gn)(this,Kt,"f").length?(0,R.gn)(this,Kt,"f")[e]:null}getLastFrame(){return 0==(0,R.gn)(this,Kt,"f").length?new xt.A(0):new xt.A((0,R.gn)(this,Kt,"f")[(0,R.gn)(this,Kt,"f").length-1].frames)}};';
 
@@ -271,6 +402,25 @@ function patchMain(source) {
   source = replaceOnce(source, TEXTURE_END_FROM, TEXTURE_END_TO, "car texture lifetime");
   source = replaceOnce(source, CAR_CANVAS_FROM, CAR_CANVAS_TO, "car canvas release");
   source = replaceOnce(source, FRAME_CAP_FROM, FRAME_CAP_TO, "iPad 60 fps render cap");
+  source = replaceOnce(source, RENDER_FROM, RENDER_TO, "realism post-processing hook");
+  source = replaceOnce(source, SPEEDFX_BRAKE_FROM, SPEEDFX_BRAKE_TO, "speedfx brake light hook");
+  source = replaceOnce(source, SPEEDFX_CAR_FROM, SPEEDFX_CAR_TO, "speedfx car update hook");
+  source = replaceOnce(source, CAR_MAT_FROM, CAR_MAT_TO, "materials car hook");
+  source = replaceOnce(source, TRACK_MAT_FROM, TRACK_MAT_TO, "materials track hook");
+  source = replaceOnce(source, TRACK_PART_MESH_FROM, TRACK_PART_MESH_TO, "materials track part hook");
+  source = replaceOnce(source, CAMERA_FROM, CAMERA_TO, "arcade chase camera hook");
+  source = replaceOnce(source, SUN_FROM, SUN_TO, "arcade low sun");
+  source = replaceOnce(source, SUN_LIGHT_FROM, SUN_LIGHT_TO, "arcade warm sun light");
+  source = replaceOnce(source, HEMI_FROM, HEMI_TO, "arcade ambient light");
+  source = replaceOnce(source, CSM_LIGHT_FROM, CSM_LIGHT_TO, "arcade cascaded sun intensity");
+  source = replaceOnce(source, BASIC_SHADOW_FROM, BASIC_SHADOW_TO, "arcade basic shadow softness");
+  source = replaceOnce(source, CSM_SHADOW_FROM, CSM_SHADOW_TO, "arcade cascaded shadow softness");
+  source = replaceOnce(source, FOG_FROM, FOG_TO, "arcade warm haze");
+  source = replaceOnce(source, SKY_BAND_FROM, SKY_BAND_TO, "arcade warm horizon sky");
+  source = replaceOnce(source, SKY_SUN_FROM, SKY_SUN_TO, "arcade sun glow");
+  source = replaceOnce(source, SKY_HAZE_FROM, SKY_HAZE_TO, "scenery horizon haze");
+  source = replaceOnce(source, CLOUD_LIGHT_FROM, CLOUD_LIGHT_TO, "arcade warm clouds");
+  source = replaceOnce(source, CLOUD_DENSITY_FROM, CLOUD_DENSITY_TO, "arcade thinner clouds");
   source = replaceOnce(source, TRACK_SAVE_FROM, TRACK_SAVE_TO, "compressed track cache");
   source = replaceOnce(source, TRACK_ENV_FROM, TRACK_ENV_TO, "track cache invalidation on environment");
   source = replaceOnce(source, TRACK_SUN_FROM, TRACK_SUN_TO, "track cache invalidation on sun");
