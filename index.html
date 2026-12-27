@@ -195,40 +195,6 @@
              memory estimate and states applied per frame; inert otherwise.
              Must load before main.bundle.js creates replay buffers. -->
         <script defer="defer" src="./replay-diag.js"></script>
-        <!-- Realism graphics layer: bloom, colour grade, vignette, speed
-             motion blur and speed lines. Must load before main.bundle.js, whose
-             render hook calls window.PolyTrackRealism.render. Inert fallback
-             if missing (?realism=off turns it off from the URL). -->
-        <script defer="defer" src="./realism.js?v=2"></script>
-        <!-- Arcade look stage 2: low chase camera with corner roll, wider field
-             of view and top-speed shake. Must load before main.bundle.js, whose
-             chase camera hook calls window.PolyTrackArcade.camera. If missing,
-             the game keeps its own chase camera. -->
-        <script defer="defer" src="./arcade.js?v=1"></script>
-        <!-- Materials stage 3: generated sky cubemap reflections, clear-coat
-             car paint, glass, chrome, rubber, glossy asphalt with lane paint.
-             Must load before main.bundle.js, whose material hooks call
-             window.PolyTrackMaterials. If missing (?mats=off disables it),
-             the game keeps its own materials. -->
-        <script defer="defer" src="./materials.js?v=1"></script>
-        <!-- Scenery stage 4: kerbs, sponsor boards, tyre walls, marshal posts,
-             grandstands, floodlights, trees, horizon skyline, distance fog and
-             horizon haze. Must load before main.bundle.js, whose hooks call
-             window.PolyTrackScenery. Quality: Settings -> Graphics -> Track
-             dressing, or ?scenery=low / ?scenery=off in the URL. -->
-        <script defer="defer" src="./scenery.js?v=7"></script>
-        <!-- Speed effects stage 5: off-track dust, contact sparks, brighter
-             brake and rear lights, and quality scaling of the chase camera
-             and speed effects. Must load before main.bundle.js, whose car and
-             render hooks call window.PolyTrackSpeedFx. ?speed=off turns it
-             off; ?speed=high|medium|low forces a quality. -->
-        <script defer="defer" src="./speedfx.js?v=5"></script>
-        <!-- Arcade look stage 6: restyles the HUD and menus (bold speed, position
-             and checkpoint readout, slim timer), switches the tuned colour
-             grade / bloom / exposure in realism.js with it, and binds the F key
-             to toggle the whole new look on and off. ?look=off starts with it
-             off; PolyTrackArcadeHud controls it from the console. -->
-        <script defer="defer" src="./arcadehud.js?v=3"></script>
         <!-- Official 0.6.3 multiplayer with a signaling bridge. The game's own
              multiplayer client and netcode stay in main.bundle.js. -->
         <script defer="defer" src="./multiplayer/net/signaling.js"></script>
@@ -241,7 +207,7 @@
              their paint canvases after upload. Inert on other devices. -->
         <script defer="defer" src="./car-memory.js?v=6"></script>
         <!-- The 0.6.3 game. -->
-        <script defer="defer" src="./main.bundle.js?v=0.7.58-look"></script>
+        <script defer="defer" src="./main.bundle.js?v=0.7.54-track-refresh"></script>
     </head>
     <body>
         <canvas id="screen"></canvas>
